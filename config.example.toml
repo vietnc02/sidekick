@@ -1,0 +1,27 @@
+# Sao chép file này thành config.toml rồi sửa theo máy của bạn.
+# Chỉ cần ghi những khóa muốn thay đổi; xem đủ danh sách trong src/sidekick/config.py.
+
+# Nơi lưu model Whisper / Piper / MediaPipe (đường dẫn tương đối tính từ thư mục project)
+models_dir = "models"
+
+# LLM chạy qua Ollama. GPU 6GB: qwen2.5:7b (thông minh hơn) hoặc qwen2.5:3b (nhanh hơn)
+llm_model = "qwen2.5:7b"
+llm_num_ctx = 2048
+
+# Whisper: tiny / base / small / medium / large-v3-turbo. Có GPU NVIDIA dư VRAM thì đặt device = "cuda"
+whisper_model = "small"
+whisper_device = "cpu"
+
+# Giọng đọc Piper
+piper_voice = "vi_VN-vais1000-medium"
+tts_length_scale = 1.0
+
+# Micro: bỏ trống để dùng mặc định, hoặc đặt chỉ số lấy từ `uv run sidekick --list-mics`
+# mic_device = 1
+silence_ms = 800
+
+# Camera & cử chỉ ngón tay
+gestures_enabled = true
+camera_index = 0
+gesture_hold_ms = 500       # giữ cử chỉ bao lâu mới tính
+gesture_cooldown_ms = 1500  # chống phát lặp cùng một cử chỉ

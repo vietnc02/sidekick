@@ -1,0 +1,20 @@
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+*.egg-info/
+build/
+dist/
+
+# Cấu hình riêng & dữ liệu sinh ra
+config.toml
+models/
+data/lancedb/
+data/learned.jsonl
+*.wav
+
+# Editor / OS
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db

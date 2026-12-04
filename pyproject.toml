@@ -1,0 +1,33 @@
+[project]
+name = "sidekick"
+version = "0.1.0"
+description = "Trợ lý giải thích kiến thức IT bằng giọng nói và cử chỉ tay, chạy hoàn toàn local"
+readme = "README.md"
+requires-python = ">=3.12"
+dependencies = [
+    "faster-whisper>=1.2.1",
+    "lancedb>=0.42.1",
+    "mediapipe>=1.3.0",
+    "numpy>=2.5.5",
+    "ollama>=0.6.5",
+    "opencv-python>=5.1.0.95",
+    "piper-tts>=1.9.0",
+    "pyarrow>=26.0.1",
+    "sounddevice>=0.5.6",
+    "webrtcvad-wheels>=2.0.14.post1",
+]
+
+[project.scripts]
+sidekick = "sidekick.main:main"
+sidekick-ingest = "sidekick.rag:ingest_cli"
+sidekick-setup = "sidekick.setup_models:main"
+sidekick-gestures = "sidekick.console:gestures_cli"
+
+[build-system]
+requires = ["uv_build>=0.13.13,<0.14.0"]
+build-backend = "uv_build"
+
+[dependency-groups]
+dev = [
+    "pytest>=9.2.0",
+]
