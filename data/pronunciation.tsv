@@ -1,81 +1,50 @@
-# Từ điển phát âm cho TTS: <thuật ngữ><TAB><cách đọc tiếng Việt>
-# Không phân biệt hoa/thường, khớp nguyên từ. Từ viết tắt viết HOA (API, CPU...) tự được đánh vần nếu không có ở đây.
-CI/CD	xi ai xi đi
-TCP/IP	ti xi pi ai pi
-I/O	ai âu
-Node.js	nốt gie ét
-Vue.js	viu gie ét
-.NET	đót nét
-C#	xi sáp
-C++	xi cộng cộng
-Kubernetes	ku bơ nê tít
-k8s	ku bơ nê tít
-Docker	đốc cơ
-container	công tê nơ
-containers	công tê nơ
-database	đa ta bết
-cache	kéc
-cloud	clao
-server	xơ vơ
-serverless	xơ vơ lét
-client	clai ần
-frontend	phrăn en
-backend	béc en
-framework	phrêm uốc
-microservices	mai crô xơ vi xịt
-microservice	mai crô xơ vịt
-monolith	mo nô lít
-load balancer	lốt ba lăn xơ
-DevOps	đép ốp
-Git	gít
-GitHub	gít hắp
-commit	cơ mít
-branch	bờ ranh
-merge	mơ giơ
-deploy	đi ploi
-pipeline	pai lai
-Linux	li nắc
+# Từ điển phát âm cho giọng đọc: <từ tiếng Anh><TAB><cách đọc tiếng Việt>
+# Không phân biệt hoa/thường, khớp nguyên từ. Từ viết tắt viết HOA (AI, MV...) tự được đánh vần nếu không có ở đây.
+Sidekick	xai kích
+YouTube	diu túp
+Facebook	phây búc
+Messenger	mét xen giơ
+Instagram	in xta gram
+TikTok	tích tóc
+Google	gu gồ
+Gmail	gi meo
+email	i meo
+Microsoft Teams	mai crô xóp tim
+Teams	tim
+Microsoft	mai crô xóp
+Google Chrome	gu gồ crôm
+Chrome	crôm
+Microsoft Edge	mai crô xóp ét
+Discord	đít cọt
+Telegram	tê lê gram
+Steam	xờ tim
+Spotify	xpô ti phai
+Netflix	nét phlích
+Shopee	sô pi
+Lazada	la da đa
+Wikipedia	uy ki pi đi a
+Word	uốt
+Excel	ếch xeo
+PowerPoint	pao pơ poi
+Outlook	ao lúc
+OneNote	oăn nốt
+Notepad	nốt pát
 Windows	uyn đâu
-Python	pai thon
-JavaScript	gia va xcríp
-TypeScript	tai xcríp
-Java	gia va
-React	ri ác
-token	tô ken
-OAuth	âu óth
-firewall	phai vơ wol
-router	rao tơ
-browser	brao xơ
+VS Code	vi ét cốt
+Visual Studio Code	vi du ồ xtu đi âu cốt
+Valorant	va lô răn
+League of Legends	líc ợp le giần
 website	uép xai
 web	uép
-email	i meo
-password	pát uốt
-machine learning	mơ xin lơ ninh
-deep learning	đíp lơ ninh
-embedding	em bét đinh
-prompt	prom
-chatbot	chát bót
-agent	ây giần
-query	que ri
-index	in đéch
-NoSQL	nâu xi quồ
-SQL	xi quồ
-MySQL	mai xi quồ
-PostgreSQL	pốt grét xi quồ
-MongoDB	mông gô đi bi
-Redis	rê đít
-Kafka	káp ka
-Nginx	en gin ích
-Apache	a pa chi
-AWS	ây đáp bờ liu ét
-Azure	a giơ
-Google Cloud	gu gồ clao
-virtual machine	vơ chu ồ mơ xin
-hypervisor	hai pơ vai xơ
-bug	bấc
-debug	đi bấc
-software	xốp que
-hardware	hát que
 online	on lai
 offline	óp lai
-Sidekick	xai kích
+wifi	oai phai
+app	áp
+laptop	láp tóp
+game	gêm
+video	vi đi ô
+file	phai
+download	đao lốt
+password	pát uốt
+OK	ô kê
+playlist	pờ lây lít

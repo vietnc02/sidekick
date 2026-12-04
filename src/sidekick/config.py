@@ -21,6 +21,8 @@ class Settings:
     # LLM (Ollama)
     llm_model: str = "qwen2.5:7b"
     llm_num_ctx: int = 2048
+    llm_max_tokens: int = 220  # giới hạn độ dài câu trả lời (đọc thành tiếng, 1-3 câu là đủ)
+    llm_keep_alive: str = "2h"  # giữ model trong GPU, không phải nạp lại sau một lúc không dùng
     llm_temperature: float = 0.4
     llm_num_gpu: int | None = None  # None = Ollama tự chia; 99 = ép toàn bộ lên GPU (cần dư VRAM)
     history_turns: int = 6
@@ -28,16 +30,17 @@ class Settings:
     # RAG
     embed_model: str = "bge-m3"
     embed_on_cpu: bool = True  # giữ VRAM cho LLM
-    rag_top_k: int = 3
-    # cosine distance, càng nhỏ càng giống. Đo thực tế: câu hỏi IT thật <= 0.32, câu chào hỏi >= 0.53
+    rag_top_k: int = 2
+    rag_max_chars: int = 500  # cắt ngắn mỗi đoạn tài liệu đưa vào model (prompt dài = trả lời chậm)
+    # cosine distance, càng nhỏ càng giống. Đo thực tế: câu hỏi đúng chủ đề <= 0.32, câu chào hỏi >= 0.53
     rag_max_distance: float = 0.45
     rag_relative_margin: float = 0.1  # bỏ đoạn kém đoạn tốt nhất quá mức này
 
     # Nhận dạng giọng nói (faster-whisper)
     # Đo trên giọng thật của người dùng (micro webcam rất nhỏ): large-v3-turbo nghe đúng hoàn toàn,
-    # PhoWhisper-small / Whisper small nghe sai thuật ngữ ("nốt cơ", "động cơ" thay vì Docker).
+    # PhoWhisper-small / Whisper small nghe sai nhiều từ tiếng Anh xen trong câu.
     # Trên GPU (GTX 1660 Ti, int8_float16, ~0.5GB VRAM) mất ~1.1s/câu; trên CPU ~8s.
-    # Máy yếu không có GPU có thể dùng "phowhisper-small" (nhanh trên CPU, kém hơn với thuật ngữ tiếng Anh).
+    # Máy yếu không có GPU có thể dùng "phowhisper-small" (nhanh trên CPU, kém hơn với từ tiếng Anh).
     whisper_model: str = "large-v3-turbo"
     whisper_device: str = "auto"  # "auto" = GPU nếu có, không thì CPU; hoặc "cuda" / "cpu"
     whisper_compute_type: str = "auto"  # auto = int8_float16 trên GPU, int8 trên CPU
@@ -54,15 +57,17 @@ class Settings:
     silence_ms: int = 1500
     continue_window_s: float = 2.5  # câu dừng ở từ nối ("và", "rồi"...) thì chờ nói tiếp tối đa chừng này giây
     mic_gain: float = 1.0  # khuếch đại micro bằng phần mềm (micro thu nhỏ thì tăng lên, vd 8)
+    # App cửa sổ: "push" = chỉ thu âm khi bấm nút 🎤 hoặc giữ phím G; "always" = luôn nghe.
+    voice_mode: str = "push"
+    save_utterances: bool = False  # lưu âm thanh mỗi câu nói (30 câu gần nhất) vào recordings_dir để chẩn đoán
+    recordings_dir: Path = PROJECT_ROOT / "data" / "recordings"
 
     # Camera & cử chỉ
-    gestures_enabled: bool = True
+    gestures_enabled: bool = False  # camera tốn ~6% CPU liên tục: mặc định tắt, bấm nút 📹 để bật
     camera_index: int = 0
     gesture_hold_ms: int = 800  # giữ cử chỉ bao lâu mới tính
     gesture_cooldown_ms: int = 1500  # tránh phát lặp cùng một cử chỉ
 
-    # Lịch sử học: các khái niệm bạn đã giơ 👍 "hiểu rồi"
-    learned_file: Path = PROJECT_ROOT / "data" / "learned.jsonl"
 
     # Trợ lý cá nhân: công cụ
     allow_internet: bool = True  # cho phép tìm web / xem thời tiết (câu tìm kiếm sẽ gửi ra Internet)

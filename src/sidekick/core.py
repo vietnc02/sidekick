@@ -7,11 +7,9 @@ Mọi thứ cần hiển thị đều báo qua đối tượng `ui` (xem lớp U
 
 from __future__ import annotations
 
-import json
 import queue
 import threading
 import time
-from datetime import datetime
 
 import numpy as np
 
@@ -20,12 +18,6 @@ from .config import Settings
 EXIT_WORDS = {"thoát", "tạm biệt", "exit", "quit", "bye"}
 RESET_WORDS = {"làm mới", "reset", "chủ đề mới"}
 
-# Cử chỉ -> câu yêu cầu gửi cho LLM về chủ đề vừa hỏi
-FOLLOW_UPS = {
-    "simpler": "Giải thích lại ý vừa rồi đơn giản hơn nữa, như nói với người hoàn toàn không biết IT, dùng một ví von đời thường.",
-    "example": "Cho một ví dụ thực tế, cụ thể về cách nó được dùng trong đời sống hoặc trong công ty.",
-    "compare": "So sánh nó với một khái niệm liên quan mà người ta hay nhầm lẫn nhất, nêu điểm giống và khác chính.",
-}
 
 
 class UI:
@@ -52,12 +44,27 @@ class UI:
 
 
 class Core:
-    def __init__(self, settings: Settings, ui: UI, *, voice: bool = True, tts: bool = True, show_camera: bool = False):
+    def __init__(
+        self,
+        settings: Settings,
+        ui: UI,
+        *,
+        voice: bool = True,
+        tts: bool = True,
+        show_camera: bool = False,
+        push_to_talk: bool = False,
+    ):
         self.settings = settings
         self.ui = ui
         self.use_voice = voice
         self.use_tts = tts
         self.show_camera = show_camera
+        # push_to_talk: chỉ thu âm khi người dùng bấm nút mic / giữ phím; không thì luôn nghe.
+        self.push_to_talk = push_to_talk
+        self.listen_request = threading.Event()  # bấm mic / nhấn phím: bắt đầu nghe
+        self.stop_request = threading.Event()  # bấm mic lần nữa / thả phím: gửi ngay
+        self.listen_hold = False  # True khi đang giữ phím (không tự kết thúc khi im lặng)
+        self.listening = False
 
         self.events: queue.Queue[tuple] = queue.Queue()
         self.thinking = threading.Event()  # đang sinh câu trả lời
@@ -84,8 +91,6 @@ class Core:
         s = self.settings
         self._set_status("loading", "Đang mở kho kiến thức...")
         self.kb = kb = KnowledgeBase(s)
-        if kb.is_empty():
-            self.ui.info("Kho kiến thức trống. Chạy 'uv run sidekick-ingest' để nạp thư mục knowledge/.")
         self.reminders = Reminders(s.reminders_file, on_due=lambda r: self.events.put(("reminder", r)))
         self.agent = Sidekick(s, kb, Toolbox(s, self.reminders, kb))
 
@@ -101,6 +106,10 @@ class Core:
 
             self.listener = MicListener(s)
             self.transcriber = Transcriber(s)
+            from .tools import vocabulary_hint
+
+            # Quét tên app trên máy ("Teams" thay vì "Tim") ở luồng nền: đỡ ~1.5 giây lúc khởi động.
+            threading.Thread(target=lambda: self.transcriber.set_vocabulary(vocabulary_hint()), daemon=True).start()
 
         self._set_status("loading", "Đang nạp mô hình ngôn ngữ...")
         self.agent.warmup()
@@ -110,7 +119,8 @@ class Core:
         if self.use_voice:
             self.mic_on.set()
             self.ui.mic_changed(True)
-            threading.Thread(target=self._voice_loop, daemon=True).start()
+            loop = self._push_to_talk_loop if self.push_to_talk else self._voice_loop
+            threading.Thread(target=loop, daemon=True).start()
         if self.settings.gestures_enabled:
             self.set_camera(True)
         self._set_status("idle")
@@ -151,6 +161,30 @@ class Core:
             self.ui.action("📚", f"Đã đọc xong {p.name} ({n} đoạn). Giờ bạn hỏi về nội dung tài liệu này được rồi.")
 
         threading.Thread(target=work, daemon=True).start()
+
+    def mic_click(self) -> None:
+        """Nút mic: chế độ bấm-để-nói thì bắt đầu nghe / gửi ngay; chế độ luôn nghe thì bật/tắt micro."""
+        if not self.use_voice:
+            return
+        if not self.push_to_talk:
+            self.set_mic(not self.mic_on.is_set())
+        elif self.listening:
+            self.stop_request.set()
+        else:
+            self.start_listening(hold=False)
+
+    def start_listening(self, hold: bool) -> None:
+        """Bắt đầu nghe một câu. hold=True: đang giữ phím, chỉ dừng khi gọi stop_listening()."""
+        if not (self.use_voice and self.push_to_talk) or self.listening:
+            return
+        if self.busy():
+            self._interrupt()  # đang nói thì dừng lại để nghe người dùng
+        self.listen_hold = hold
+        self.stop_request.clear()
+        self.listen_request.set()
+
+    def stop_listening(self) -> None:
+        self.stop_request.set()
 
     def set_mic(self, on: bool) -> None:
         if not self.use_voice:
@@ -205,10 +239,22 @@ class Core:
     # ---------- nguồn sự kiện ----------
 
     def _on_gesture(self, gesture) -> None:
-        # Gọi từ luồng camera hoặc giao diện: ngắt lời ngay, rồi để luồng xử lý làm tiếp.
-        if self.busy():
+        """Cử chỉ (hoặc nút tương ứng) được xử lý NGAY, kể cả khi Sidekick đang bận nói."""
+        self.ui.gesture(gesture.icon, gesture.label)
+        if gesture.name == "pause":
+            if self.speaker and (self.speaker.busy or self.thinking.is_set()):
+                self.speaker.pause()
+                self._set_status("paused")
+        elif gesture.name == "resume":
+            if self.speaker and self.speaker.paused:
+                self.speaker.resume()
+                self._set_status("speaking" if self.speaker.busy else "idle")
+        elif gesture.name == "stop":
             self._interrupt()
-        self.events.put(("gesture", gesture))
+            self._set_status("idle")
+        elif gesture.name == "quit":
+            self._interrupt()
+            self.events.put(("exit",))
 
     def _voice_loop(self) -> None:
         from .stt import SAMPLE_RATE, looks_unfinished
@@ -243,10 +289,85 @@ class Core:
                 gap = np.zeros(int(0.3 * SAMPLE_RATE), dtype=np.float32)
                 audio = np.concatenate([audio, gap, more])
                 text = self.transcriber.transcribe(audio)
+            self._record_utterance(audio, text, SAMPLE_RATE)
             if text:
                 self.events.put(("say", text, True, time.perf_counter() - t0))
             else:
                 self._set_status("listening")
+
+    def _push_to_talk_loop(self) -> None:
+        """Chỉ thu âm khi người dùng bấm nút mic hoặc giữ phím; lúc khác micro không mở."""
+        from .stt import SAMPLE_RATE, looks_unfinished
+
+        while not self.stopping.is_set():
+            if not self.listen_request.wait(0.2):
+                continue
+            self.listen_request.clear()
+            hold = self.listen_hold
+            self.listening = True
+            self.ui.mic_changed(True)
+            hint = "thả phím G để gửi" if hold else "nói xong mình tự gửi, hoặc bấm 🎤 lần nữa"
+            self._set_status("listening", f"Đang nghe... {hint}")
+            try:
+                audio = self.listener.listen(
+                    should_abort=self.stopping.is_set,
+                    should_stop=self.stop_request.is_set,
+                    immediate=True,
+                    end_on_silence=not hold,
+                )
+                stopped_by_user = self.stop_request.is_set()
+            finally:
+                self.listening = False
+            if audio is None:
+                self._set_status("idle")
+                continue
+            self._set_status("thinking", "Đang nghe lại câu bạn nói...")
+            t0 = time.perf_counter()
+            text = self.transcriber.transcribe(audio)
+            # Tự kết thúc vì im lặng mà câu còn dở ("... và", "... rồi"): chờ nói tiếp. Bấm/thả phím thì gửi luôn.
+            while text and not stopped_by_user and looks_unfinished(text):
+                self._set_status("listening", "Mình đang nghe, bạn nói tiếp đi...")
+                self.listening = True
+                try:
+                    more = self.listener.listen(
+                        should_abort=self.stopping.is_set,
+                        should_stop=self.stop_request.is_set,
+                        start_timeout_s=self.settings.continue_window_s,
+                    )
+                    stopped_by_user = self.stop_request.is_set()
+                finally:
+                    self.listening = False
+                if more is None:
+                    break
+                self._set_status("thinking", "Đang nghe lại câu bạn nói...")
+                audio = np.concatenate([audio, np.zeros(int(0.3 * SAMPLE_RATE), dtype=np.float32), more])
+                text = self.transcriber.transcribe(audio)
+            self._record_utterance(audio, text, SAMPLE_RATE)
+            if text:
+                self.events.put(("say", text, True, time.perf_counter() - t0))
+            else:
+                self.ui.info("Mình chưa nghe rõ, bạn bấm 🎤 nói lại nhé.")
+                self._set_status("idle")
+
+    def _record_utterance(self, audio: np.ndarray, text: str, sample_rate: int) -> None:
+        """Ghi lại chữ nghe được (vào log) và âm thanh (nếu bật save_utterances) để chẩn đoán khi nghe sai."""
+        print(f"[nghe] {time.strftime('%H:%M:%S')} {len(audio) / sample_rate:.1f}s -> {text!r}")
+        if not self.settings.save_utterances:
+            return
+        import wave
+
+        folder = self.settings.recordings_dir
+        folder.mkdir(parents=True, exist_ok=True)
+        name = f"utt_{time.strftime('%Y%m%d_%H%M%S')}.wav"
+        with wave.open(str(folder / name), "wb") as w:
+            w.setnchannels(1)
+            w.setsampwidth(2)
+            w.setframerate(sample_rate)
+            w.writeframes((np.clip(audio, -1, 1) * 32767).astype(np.int16).tobytes())
+        with (folder / "utterances.txt").open("a", encoding="utf-8") as f:
+            f.write(f"{name} | {text}\n")
+        for old in sorted(folder.glob("utt_*.wav"))[:-30]:  # chỉ giữ 30 câu gần nhất
+            old.unlink(missing_ok=True)
 
     # ---------- xử lý ----------
 
@@ -278,6 +399,7 @@ class Core:
                 if self.cancel.is_set():
                     break
                 if isinstance(sentence, ToolResult):  # Sidekick vừa dùng một công cụ
+                    print(f"[làm] {sentence.summary}")
                     self.ui.action(sentence.icon, sentence.summary)
                     continue
                 if first is None:
@@ -294,49 +416,6 @@ class Core:
         self._wait_speech()
         self.ui.bot_end(self.agent.last_sources, first, self.cancel.is_set())
         self._set_status("idle")
-
-    def _repeat(self) -> None:
-        from .llm import pop_sentences
-
-        if not self.agent.last_answer:
-            self._speak_line("Mình chưa nói gì để nhắc lại cả.")
-            return
-        self.ui.bot_line(self.agent.last_answer)
-        if self.speaker:
-            self.cancel.clear()
-            self._set_status("speaking")
-            sentences, rest = pop_sentences(self.agent.last_answer + "\n")
-            for sentence in [*sentences, rest]:
-                if sentence.strip():
-                    self.speaker.say(sentence)
-            self._wait_speech()
-        self._set_status("idle")
-
-    def _log_learned(self) -> None:
-        topic = self.agent.last_topic
-        if not topic:
-            self._speak_line("Bạn hỏi mình một khái niệm trước nhé.")
-            return
-        path = self.settings.learned_file
-        path.parent.mkdir(parents=True, exist_ok=True)
-        with path.open("a", encoding="utf-8") as f:
-            record = {"topic": topic, "answer": self.agent.last_answer, "at": datetime.now().isoformat(timespec="seconds")}
-            f.write(json.dumps(record, ensure_ascii=False) + "\n")
-        self._speak_line("Tuyệt! Mình đã ghi nhớ. Bạn muốn tìm hiểu gì tiếp?")
-
-    def _handle_gesture(self, gesture) -> None:
-        self.ui.gesture(gesture.icon, gesture.label)
-        if gesture.name == "stop":
-            self._set_status("idle")
-        elif gesture.name == "repeat":
-            self._repeat()
-        elif gesture.name == "understood":
-            self._log_learned()
-        elif gesture.name in FOLLOW_UPS:
-            if not self.agent.last_topic:
-                self._speak_line("Bạn hỏi mình một khái niệm trước, rồi dùng cử chỉ để hỏi thêm nhé.")
-                return
-            self._answer(FOLLOW_UPS[gesture.name], follow_up=True)
 
     def _handle_text(self, text: str, voice: bool, stt_seconds: float | None) -> bool:
         """Trả False nếu người dùng muốn thoát."""
@@ -367,8 +446,6 @@ class Core:
                     break
                 if kind == "say" and not self._handle_text(*event[1:]):
                     break
-                if kind == "gesture":
-                    self._handle_gesture(event[1])
                 if kind == "reset":
                     self._reset()
                 if kind == "reminder":

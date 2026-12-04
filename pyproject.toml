@@ -1,7 +1,7 @@
 [project]
 name = "sidekick"
 version = "0.1.0"
-description = "Trợ lý giải thích kiến thức IT bằng giọng nói và cử chỉ tay, chạy hoàn toàn local"
+description = "AI agent trợ lý cá nhân điều khiển bằng giọng nói và cử chỉ tay, chạy trên máy của bạn"
 readme = "README.md"
 requires-python = ">=3.12"
 dependencies = [

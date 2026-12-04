@@ -1,8 +1,9 @@
 # Sidekick 🎙️✋
 
-**Sidekick** là AI agent cá nhân, người phụ tá luôn bên cạnh bạn. Nó giải thích **thuật ngữ, khái niệm và ứng dụng công nghệ thông tin** bằng giọng nói, chạy **hoàn toàn local** trên máy cá nhân. Hiểu câu hỏi trộn tiếng Việt và tiếng Anh, tra cứu kho kiến thức riêng (RAG) trước khi trả lời để hạn chế bịa đặt.
+**Sidekick** là AI agent trợ lý cá nhân chạy ngay trên máy bạn: nói chuyện bằng giọng (tiếng Việt, xen tiếng Anh) hoặc nhắn tin, điều khiển bằng cử chỉ ngón tay. Nó làm việc giúp bạn (mở app/web, nhắc việc, hẹn giờ, ghi chú, tra web, thời tiết, đọc tài liệu) và trả lời mọi câu hỏi.
 
-> Hỏi: *"Kubernetes là gì?"* → Sidekick giải thích ngắn gọn kèm ví von đời thường, đọc thành tiếng ngay khi câu đầu tiên được sinh ra.
+> *"Bật YouTube giúp tôi"* → mở ngay (lệnh quen thuộc được xử lý trực tiếp, không cần chờ mô hình ngôn ngữ).
+> *"Nhắc mình gọi mẹ lúc 8 giờ tối"* → đặt lời nhắc, tới giờ thì kêu và đọc to.
 
 ## Kiến trúc
 
@@ -16,11 +17,11 @@ Giọng nói (hoặc bàn phím) và camera chạy ở các luồng riêng, cùn
 
 | Thành phần | Công nghệ |
 |---|---|
-| Nhận dạng giọng nói | [PhoWhisper](https://github.com/VinAIResearch/PhoWhisper) (VinAI) qua faster-whisper, tự sửa thuật ngữ bị phiên âm ("đốc cơ" → Docker) |
+| Nhận dạng giọng nói | Whisper large-v3-turbo (faster-whisper, chạy trên GPU), tự sửa từ tiếng Anh bị phiên âm ("du túp" → YouTube) |
 | Phát hiện lời nói | webrtcvad |
 | LLM | Qwen 2.5 qua Ollama |
 | Kho kiến thức | bge-m3 (đa ngôn ngữ) + LanceDB |
-| Tổng hợp giọng nói | Piper, kèm từ điển phát âm thuật ngữ tiếng Anh |
+| Tổng hợp giọng nói | Piper, kèm từ điển phát âm từ tiếng Anh |
 | Cử chỉ tay | MediaPipe Hand Landmarker |
 
 ## Yêu cầu
@@ -48,7 +49,9 @@ uv run sidekick-ingest               # nạp thư mục knowledge/ vào kho ki�
 uv run sidekick-app
 ```
 
-Cửa sổ chat có bong bóng hội thoại, trạng thái *đang nghe / đang suy nghĩ / đang nói*, nút bật/tắt micro và camera, khung xem camera nhỏ, các nút thay cho cử chỉ (☝️ ✌️ 🤟 🤙, ⏹ Dừng) và nút 👍 "hiểu rồi". Tự bật Ollama nếu chưa chạy. Log ghi ở `data/sidekick.log`.
+**Nói chuyện:** bấm nút 🎤 rồi nói (nói xong tự gửi, hoặc bấm lần nữa để gửi ngay), hoặc **giữ phím G** để nói và thả ra để gửi. Micro chỉ thu âm lúc đó, không nghe lén tiếng nhạc/video xung quanh (đổi `voice_mode = "always"` nếu muốn luôn nghe).
+
+Cửa sổ chat có bong bóng hội thoại, trạng thái *đang nghe / đang suy nghĩ / đang nói*, nút bật/tắt micro và camera, khung xem camera nhỏ, các nút thay cho cử chỉ (⏸ Tạm dừng, ▶ Tiếp tục, ⏹ Dừng hẳn). Tự bật Ollama nếu chưa chạy. Log ghi ở `data/sidekick.log`.
 
 Trên Windows, chạy một lần để có icon **Sidekick** trên Desktop và Start Menu (ghim được lên taskbar):
 
@@ -78,18 +81,16 @@ Giơ tay **lên ngang mặt, gần camera** và **giữ khoảng 1 giây** (tay 
 
 | Cử chỉ | Tác dụng |
 |---|---|
-| ☝️ 1 ngón (trỏ) | Giải thích lại đơn giản hơn |
-| ✌️ 2 ngón (trỏ + giữa) | Cho ví dụ thực tế |
-| 🤟 3 ngón (trỏ + giữa + áp út) | So sánh với khái niệm liên quan |
-| 🖐️ Xòe cả bàn tay | Dừng nói ngay |
-| 🤙 Ngón cái + ngón út | Nói lại câu trả lời vừa rồi |
-| 👍 Ngón cái chỉ lên | Đã hiểu: lưu khái niệm vào `data/learned.jsonl` |
+| 🖐️ Xòe cả bàn tay | Tạm dừng (ngừng nói ngay giữa câu) |
+| 👍 Ngón cái chỉ lên | Tiếp tục nói từ chỗ vừa dừng |
+| ✊ Nắm tay | Dừng hẳn |
+| 🤙 Ngón cái + ngón út, giữ 2 giây | Tắt app |
 
-Cử chỉ hỏi tiếp (☝️ ✌️ 🤟) luôn áp dụng cho **khái niệm bạn hỏi gần nhất**. Nếu nhận sai, chạy `uv run sidekick-gestures` để xem trực tiếp và chỉnh ngưỡng trong `src/sidekick/gestures.py`.
+Camera mặc định tắt cho nhẹ máy; bấm nút 📹 để bật. Nếu nhận sai, chạy `uv run sidekick-gestures` để xem trực tiếp và chỉnh ngưỡng trong `src/sidekick/gestures.py`.
 
 ## Trợ lý cá nhân: nhờ Sidekick làm việc
 
-Ngoài giải thích IT, cứ nói tự nhiên hoặc nhắn tin:
+Cứ nói tự nhiên hoặc nhắn tin:
 
 | Ví dụ | Sidekick làm gì |
 |---|---|
@@ -108,14 +109,14 @@ Tìm web và thời tiết là hai việc duy nhất gửi dữ liệu (câu tì
 ## Tùy biến
 
 - **Thêm kiến thức:** thả file `.md`/`.txt` vào `knowledge/` (mỗi mục `## Tiêu đề` thành một đoạn), rồi chạy lại `uv run sidekick-ingest`.
-- **Sửa thuật ngữ bị nghe nhầm:** thêm dòng vào `data/asr_fixes.tsv` (`cách máy nghe nhầm<TAB>thuật ngữ đúng`).
-- **Sửa cách đọc thuật ngữ:** thêm dòng vào `data/pronunciation.tsv` (`thuật ngữ<TAB>cách đọc`). Từ viết tắt viết hoa như `API` được tự đánh vần.
+- **Sửa từ bị nghe nhầm:** thêm dòng vào `data/asr_fixes.tsv` (`cách máy nghe nhầm<TAB>từ đúng`).
+- **Sửa cách đọc từ tiếng Anh:** thêm dòng vào `data/pronunciation.tsv` (`từ<TAB>cách đọc`). Từ viết tắt viết hoa như `AI` được tự đánh vần.
 
 ## Lộ trình
 
 - [x] Vòng lặp giọng nói: nghe → hiểu → trả lời → đọc
-- [x] RAG trên kho kiến thức IT
-- [x] Cử chỉ ngón tay: ☝️ đơn giản hơn · ✌️ ví dụ · 🤟 so sánh · 🖐️ dừng · 👍 hiểu rồi · 🤙 nói lại
+- [x] Hỏi đáp trên ghi chú và tài liệu của bạn (RAG)
+- [x] Cử chỉ tay: 🖐️ tạm dừng · 👍 tiếp tục · ✊ dừng hẳn · 🤙 tắt app
 - [x] Ngắt lời bằng cử chỉ khi đang nói
 - [x] Trợ lý cá nhân: nhắc việc, mở app/web, tìm web, thời tiết, ghi chú, hỏi đáp tài liệu
 - [ ] Ôn tập ngắt quãng các khái niệm đã học

@@ -22,11 +22,11 @@ FRAME_MS = 30
 FRAME_SAMPLES = SAMPLE_RATE * FRAME_MS // 1000
 FRAME_BYTES = FRAME_SAMPLES * 2  # int16
 
-# "Mồi" cho Whisper biết ngữ cảnh IT để nhận đúng chính tả thuật ngữ tiếng Anh.
-IT_PROMPT = (
-    "Cuộc trò chuyện về công nghệ thông tin, có trộn thuật ngữ tiếng Anh như "
-    "API, REST, Docker, Kubernetes, container, database, cache, cloud, DevOps, "
-    "CI/CD, OAuth, Git, microservices, load balancer, Python, JavaScript."
+# "Mồi" ngữ cảnh cho Whisper để nhận đúng chính tả tên riêng / từ tiếng Anh hay gặp.
+ASR_PROMPT = (
+    # Đo trên giọng người dùng: không có câu mồi kiểu lệnh, "Mở bài hát..." hay bị nghe thành "Mà/Màu bài hát...".
+    "Mở YouTube. Mở bài hát trên YouTube. Bật nhạc. Mở Zalo. Tìm trên Google. Hẹn giờ 10 phút. "
+    "Nhắc tôi lúc 8 giờ tối. Thời tiết hôm nay thế nào?"
 )
 
 # Câu Whisper hay "ảo giác" ra khi chỉ có tiếng ồn.
@@ -51,10 +51,21 @@ class MicListener:
         self.max_frames = max_utterance_s * 1000 // FRAME_MS
 
     def listen(
-        self, should_abort: Callable[[], bool] = lambda: False, start_timeout_s: float | None = None
+        self,
+        should_abort: Callable[[], bool] = lambda: False,
+        start_timeout_s: float | None = None,
+        should_stop: Callable[[], bool] = lambda: False,
+        immediate: bool = False,
+        end_on_silence: bool = True,
     ) -> np.ndarray | None:
-        """should_abort() trả True (ví dụ khi trợ lý bắt đầu nói) thì bỏ đoạn đang thu và trả None.
-        start_timeout_s: nếu sau chừng ấy giây người dùng vẫn chưa bắt đầu nói thì trả None."""
+        """Thu một câu nói.
+
+        should_abort(): True thì bỏ đoạn đang thu, trả None (ví dụ khi trợ lý bắt đầu nói).
+        should_stop(): True thì dừng và trả phần đã thu (người dùng bấm mic lần nữa để gửi).
+        start_timeout_s: chừng ấy giây mà người dùng chưa nói gì thì trả None.
+        immediate: thu ngay từ đầu (người dùng vừa bấm mic), không đợi phát hiện lời nói mới bắt đầu ghi.
+        end_on_silence: False khi người dùng đang GIỮ phím nói: chỉ dừng khi thả phím (should_stop).
+        """
         frames: queue.Queue[bytes] = queue.Queue()
         waited = 0
 
@@ -63,9 +74,11 @@ class MicListener:
 
         ring: collections.deque[tuple[bytes, bool]] = collections.deque(maxlen=10)  # 300 ms
         voiced: list[bytes] = []
-        triggered = False
+        triggered = immediate
         silent = 0
         speech = 0
+        if immediate and start_timeout_s is None:
+            start_timeout_s = 8.0  # bấm mic mà 8 giây không nói gì thì thôi
 
         with sd.RawInputStream(
             samplerate=SAMPLE_RATE,
@@ -78,6 +91,8 @@ class MicListener:
             while True:
                 if should_abort():
                     return None
+                if should_stop():
+                    break
                 frame = frames.get()
                 if len(frame) != FRAME_BYTES:
                     continue
@@ -101,6 +116,13 @@ class MicListener:
                     speech += 1
                 else:
                     silent += 1
+                if not end_on_silence:
+                    silent = 0  # đang giữ phím: im lặng giữa câu không kết thúc
+                elif immediate and speech < self.min_speech_frames:
+                    # vừa bấm mic, chưa nói: chưa tính im lặng, chỉ chờ tối đa start_timeout_s
+                    silent = 0
+                    if len(voiced) * FRAME_MS > start_timeout_s * 1000:
+                        return None
                 if silent >= self.silence_frames or len(voiced) >= self.max_frames:
                     break
 
@@ -115,7 +137,7 @@ VIETNAMESE_WORDS = {"bờ ranh"}
 
 
 class TermFixer:
-    """Đổi thuật ngữ bị nhận dạng thành phiên âm tiếng Việt về lại tiếng Anh ("đốc cơ" -> "Docker").
+    """Đổi từ tiếng Anh bị nhận dạng thành phiên âm tiếng Việt về lại tiếng Anh ("du túp" -> "YouTube").
 
     Dùng chiều ngược của từ điển phát âm (chỉ các cách đọc từ 2 âm tiết trở lên, để tránh đổi nhầm
     từ tiếng Việt thường), cộng thêm data/asr_fixes.tsv cho các biến thể hay gặp.
@@ -130,7 +152,7 @@ class TermFixer:
                 if not line.strip() or line.startswith("#") or "\t" not in line:
                     continue
                 left, right = (x.strip() for x in line.split("\t", 1))
-                # pronunciation.tsv: thuật ngữ<TAB>cách đọc ; asr_fixes.tsv: cách nghe nhầm<TAB>thuật ngữ
+                # pronunciation.tsv: từ<TAB>cách đọc ; asr_fixes.tsv: cách nghe nhầm<TAB>từ đúng
                 heard, term = (right, left) if path == lexicon_file else (left, right)
                 if len(heard.split()) >= min_words and heard.lower() not in VIETNAMESE_WORDS:
                     mapping[heard.lower()] = term
@@ -167,6 +189,7 @@ class Transcriber:
         self.is_pho = name.lower().startswith("phowhisper")
         self.model_path = str(settings.whisper_dir / f"{name}-ct2") if self.is_pho else name
         self.device = self._load(settings.whisper_device)
+        self.vocabulary = ""
         self.fixer = TermFixer(settings.lexicon_file, settings.lexicon_file.with_name("asr_fixes.tsv"))
 
     def _load(self, device: str) -> str:
@@ -198,6 +221,14 @@ class Transcriber:
         )
         return "cpu"
 
+    @property
+    def prompt(self) -> str:
+        return ASR_PROMPT + (f" Ứng dụng trên máy: {self.vocabulary}." if self.vocabulary else "")
+
+    def set_vocabulary(self, names: str) -> None:
+        """Tên app trên máy (Teams, Discord...) để Whisper nghe đúng tên tiếng Anh thay vì phiên âm ("Tim")."""
+        self.vocabulary = names
+
     def transcribe(self, audio: np.ndarray) -> str:
         # Micro thu nhỏ (đo thực tế: webcam chỉ đạt đỉnh 0.04): chuẩn hóa âm lượng để model nghe rõ.
         peak = float(np.abs(audio).max()) if len(audio) else 0.0
@@ -217,7 +248,7 @@ class Transcriber:
             audio,
             language=self.language,
             # PhoWhisper được huấn luyện không có câu mồi; mồi vào lại làm nó nhận sai.
-            initial_prompt=None if self.is_pho else IT_PROMPT,
+            initial_prompt=None if self.is_pho else self.prompt,
             beam_size=1,
             # Mặc định Whisper thử lại tới 6 lần khi không chắc (có lúc mất ~20 giây); chỉ cho thử lại 1 lần.
             temperature=(0.0, 0.4),

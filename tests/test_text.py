@@ -19,11 +19,11 @@ def test_pop_sentences_merges_short_fragments():
 
 def test_lexicon_terms_and_acronyms():
     lex = Lexicon(LEXICON)
-    out = lex.apply("**Kubernetes** điều phối container, gọi qua API và CI/CD.")
-    assert "ku bơ nê tít" in out
-    assert "công tê nơ" in out
-    assert "ây pi ai" in out
-    assert "xi ai xi đi" in out
+    out = lex.apply("**Mở YouTube** rồi nhắn Messenger, xem MV của AI.")
+    assert "diu túp" in out
+    assert "mét xen giơ" in out
+    assert "em vi" in out  # viết tắt tự đánh vần
+    assert "ây ai" in out
     assert "*" not in out
 
 
@@ -77,7 +77,7 @@ def test_route_intent_for_explicit_commands():
     assert route_intent("Tỷ giá đô la hôm nay bao nhiêu?", False) is None  # tắt Internet
     assert route_intent("Tìm hiểu về Docker giúp mình", True) is None  # "tìm hiểu" = muốn giải thích
     assert route_intent("Docker là gì?", True) is None
-    assert route_intent("Nhắc mình uống nước sau 20 phút", True) is None  # để model tự gọi set_reminder
+    assert route_intent("Nhắc mình uống nước sau 20 phút", True)[0] == "set_reminder"  # xử lý trực tiếp
 
 
 def test_looks_unfinished():
@@ -90,3 +90,105 @@ def test_looks_unfinished():
     assert not looks_unfinished("Sao lại thế?")
     assert not looks_unfinished("Docker là gì à")
     assert not looks_unfinished("")
+
+
+def test_route_open_commands():
+    from sidekick.tools import route_intent
+
+    for q in ["bật youtube giúp tôi", "Bật YouTube giúp tôi.", "mở youtube", "vào facebook đi",
+              "mở cho mình cái youtube nhé", "hãy mở github.com", "mở thư mục tải xuống", "bật máy tính bỏ túi"]:
+        r = route_intent(q, True)
+        assert r is not None and r[0] == "open_target", q
+    # Không phải lệnh mở (hoặc không tìm thấy thứ cần mở) -> để model trả lời
+    for q in ["mở rộng hệ thống thì nên dùng Kubernetes không", "Docker là gì?", "chạy thử code Python thế nào",
+              "bật mí cho mình cách học lập trình", "vào lúc nào thì nên dùng cache"]:
+        assert route_intent(q, True) is None, q
+
+
+def test_route_reminders():
+    from datetime import datetime
+
+    from sidekick.tools import parse_vi_clock, route_intent
+
+    assert route_intent("hẹn giờ 10 phút", True) == ("set_reminder", {"message": "Hết 10 phút rồi", "in_minutes": 10.0})
+    assert route_intent("hẹn giờ cho mình 30 giây", True)[1]["in_minutes"] == 0.5
+    name, args = route_intent("nhắc tôi uống nước sau 20 phút nữa nhé", True)
+    assert (name, args["message"], args["in_minutes"]) == ("set_reminder", "Uống nước", 20.0)
+    name, args = route_intent("nhắc mình gọi mẹ lúc 8 giờ tối", True)
+    assert name == "set_reminder" and args["message"] == "Gọi mẹ" and args["at_time"].endswith("20:00")
+    name, args = route_intent("lúc 3 giờ rưỡi chiều nhắc tôi họp nhóm", True)
+    assert args["message"] == "Họp nhóm" and args["at_time"].endswith("15:30")
+    assert parse_vi_clock("7h30 sáng mai").hour == 7
+    assert parse_vi_clock("7h30 sáng mai").date() > datetime.now().date()
+    assert parse_vi_clock("không có giờ nào") is None
+
+
+def test_fmt_spoken_says_correct_part_of_day():
+    from datetime import datetime
+
+    from sidekick.tools import fmt_spoken
+
+    today = datetime.now()
+    assert fmt_spoken(today.replace(hour=1, minute=8)).startswith("1 giờ 8 phút sáng")
+    assert fmt_spoken(today.replace(hour=20, minute=0)).startswith("8 giờ tối")
+    assert fmt_spoken(today.replace(hour=15, minute=30)).startswith("3 giờ rưỡi chiều")
+
+
+def test_route_natural_open_phrasings():
+    from sidekick.tools import route_intent
+
+    for q, target in [("Sidekick ơi, bật YouTube giúp tôi", "youtube"), ("Mở YouTube lên cho tôi xem", "youtube"),
+                      ("cho tôi xem youtube", "youtube"), ("bật du túp đi", "du túp"),
+                      ("bạn mở giúp mình youtube nhé", "youtube"), ("nghe nhạc trên youtube", "youtube")]:
+        r = route_intent(q, True)
+        assert r is not None and r[0] == "open_target" and r[1]["target"].lower() == target, (q, r)
+    for q in ["Làm sao để mở Excel bằng Python?", "xem phim gì hay", "mở rộng cluster thế nào", "Mình muốn xem thời tiết"]:
+        assert route_intent(q, True) is None, q
+
+
+def test_route_youtube_play():
+    from sidekick.tools import route_intent
+
+    cases = {
+        "Mở bài hát thất tình trên YouTube cho tôi.": "thất tình",
+        "bật bài Lạc trôi đi": "Lạc trôi",
+        "phát video hướng dẫn nấu phở": "hướng dẫn nấu phở",
+        "Mở YouTube bài Em của ngày hôm qua": "Em của ngày hôm qua",
+        "mở thất tình trên youtube": "thất tình",
+        "cho tôi nghe bài hát Nơi này có anh nhé": "Nơi này có anh",
+    }
+    for q, query in cases.items():
+        assert route_intent(q, True) == ("play_youtube", {"query": query}), q
+    assert route_intent("nghe nhạc trên youtube", True)[0] == "open_target"  # không có tên bài -> mở YouTube
+    assert route_intent("Bật YouTube giúp tôi", True)[0] == "open_target"
+    assert route_intent("bật nhạc gì đó đi", True) is None
+
+
+def test_route_site_search_and_misheard_open():
+    from sidekick.tools import route_intent
+
+    assert route_intent("tìm bài thất tình trên youtube", True) == ("search_site", {"site": "youtube", "query": "bài thất tình"})
+    assert route_intent("mở shopee tìm tai nghe bluetooth", True) == ("search_site", {"site": "shopee", "query": "tai nghe bluetooth"})
+    assert route_intent("tìm trên google cách nấu phở", True) == ("search_site", {"site": "google", "query": "cách nấu phở"})
+    assert route_intent("trên YouTube tìm giúp mình video nấu ăn", True)[1] == {"site": "youtube", "query": "video nấu ăn"}
+    assert route_intent("tìm giúp mình giá vàng hôm nay", True)[0] == "web_search"  # không nói trang -> Sidekick tự tra
+    # "Mở" bị nghe thành "Mà"/"Màu": vẫn hiểu là lệnh khi phần sau rõ ràng là lệnh
+    assert route_intent("Mà bài hát Thất Tình trên YouTube.", True) == ("play_youtube", {"query": "Thất Tình"})
+    assert route_intent("Màu YouTube cho tôi", True)[0] == "open_target"
+    assert route_intent("Mà thôi không cần nữa", True) is None
+
+
+def test_app_names_heard_phonetically(monkeypatch):
+    import sidekick.tools as tools
+
+    fake = {
+        "microsoft teams": tools.App("Microsoft Teams", r"shell:AppsFolder\MSTeams_8wekyb3d8bbwe!MSTeams"),
+        "discord": tools.App("Discord", "Discord.lnk"),
+        "zalo": tools.App("Zalo", "Zalo.lnk"),
+    }
+    monkeypatch.setattr(tools, "_apps_cache", fake)
+    for q in ["Mở ứng dụng Tim cho tôi.", "Mở ứng dụng Team cho tôi", "mở teams"]:
+        kind, name, target = tools.resolve_target(tools.route_intent(q, True)[1]["target"])
+        assert (kind, name) == ("app", "Microsoft Teams"), q
+    assert tools.resolve_target("đít cọt")[1] == "Discord"
+    assert tools.vocabulary_hint() == "Microsoft Teams, Zalo, Discord"

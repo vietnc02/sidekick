@@ -83,9 +83,9 @@ New-Item -ItemType Directory -Force $startMenu | Out-Null
 
 $shortcuts = @(
     @{ Path = Join-Path $desktop "Sidekick.lnk";   Target = $app; Args = ""; AppId = $true;
-       Desc = "Sidekick - AI agent ca nhan giai thich kien thuc IT" },
+       Desc = "Sidekick - AI agent tro ly ca nhan" },
     @{ Path = Join-Path $startMenu "Sidekick.lnk"; Target = $app; Args = ""; AppId = $true;
-       Desc = "Sidekick - AI agent ca nhan giai thich kien thuc IT" },
+       Desc = "Sidekick - AI agent tro ly ca nhan" },
     @{ Path = Join-Path $startMenu "Sidekick - Thu cu chi.lnk"; Target = $cmd;
        Args = "/c `"`"$(Join-Path $root 'Thu-cu-chi.bat')`"`""; AppId = $false;
        Desc = "Thu nhan dien cu chi ngon tay qua webcam" }

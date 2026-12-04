@@ -74,7 +74,7 @@ def main() -> None:
     from .console import acquire_single_instance, setup_console
 
     setup_console()
-    parser = argparse.ArgumentParser(description="Sidekick - AI agent cá nhân giải thích kiến thức IT, chạy local.")
+    parser = argparse.ArgumentParser(description="Sidekick - AI agent trợ lý cá nhân, chạy trên máy của bạn.")
     parser.add_argument("--text", action="store_true", help="gõ câu hỏi thay vì nói")
     parser.add_argument("--mute", action="store_true", help="không đọc câu trả lời thành tiếng")
     parser.add_argument("--mic", type=int, help="chỉ số micro (xem --list-mics)")
@@ -103,7 +103,7 @@ def main() -> None:
 
     core = Core(settings, ConsoleUI(), voice=not args.text, tts=not args.mute, show_camera=args.show_camera)
     core.load()
-    print("Sẵn sàng! Hỏi về bất kỳ khái niệm IT nào. Nói 'thoát' để dừng, 'làm mới' để đổi chủ đề.")
+    print("Sẵn sàng! Cứ nói hoặc nhắn điều bạn cần. Nói 'thoát' để dừng, 'làm mới' để đổi chủ đề.")
     core.start()
     if args.text:
         print("(Chế độ gõ phím: gõ câu hỏi rồi Enter)\n")

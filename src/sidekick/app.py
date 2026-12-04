@@ -106,8 +106,8 @@ class WebUI(UI):
         try:
             import cv2
 
-            small = cv2.resize(image_bgr, (240, 180))
-            ok, buf = cv2.imencode(".jpg", small, [cv2.IMWRITE_JPEG_QUALITY, 70])
+            small = cv2.resize(image_bgr, (176, 132))
+            ok, buf = cv2.imencode(".jpg", small, [cv2.IMWRITE_JPEG_QUALITY, 60])
             if ok:
                 data = "data:image/jpeg;base64," + base64.b64encode(buf.tobytes()).decode()
                 self._js("frame", data, candidate, progress)
@@ -125,12 +125,27 @@ class WebUI(UI):
 class Api:
     """Các hàm JavaScript gọi được qua window.pywebview.api.* (thuộc tính bắt đầu bằng _ bị ẩn)."""
 
-    def __init__(self, ui: WebUI) -> None:
+    def __init__(self, ui: WebUI, push_to_talk: bool) -> None:
         self._ui = ui
         self._core: Core | None = None
+        self._push_to_talk = push_to_talk
 
     def ready(self):
         self._ui.page_ready.set()
+        return {"push_to_talk": self._push_to_talk}
+
+    def mic_click(self):
+        if self._core:
+            self._core.mic_click()
+
+    def ptt_press(self):
+        """Giữ phím G: bắt đầu nghe, không tự dừng khi im lặng."""
+        if self._core:
+            self._core.start_listening(hold=True)
+
+    def ptt_release(self):
+        if self._core:
+            self._core.stop_listening()
 
     def send(self, text):
         if self._core:
@@ -201,14 +216,12 @@ def ensure_ollama(ui: WebUI) -> bool:
     return False
 
 
-def _background(ui: WebUI, api: Api) -> None:
-    from .config import load_settings
-
+def _background(ui: WebUI, api: Api, settings) -> None:
     try:
         _set_window_icon()
         if not ensure_ollama(ui):
             return
-        core = Core(load_settings(), ui, voice=True, tts=True)
+        core = Core(settings, ui, voice=True, tts=True, push_to_talk=settings.voice_mode == "push")
         core.load()
         api._core = core
         core.start()
@@ -273,14 +286,17 @@ def main() -> None:
 
     import webview
 
+    from .config import load_settings
+
+    settings = load_settings()
     ui = WebUI()
-    api = Api(ui)
+    api = Api(ui, push_to_talk=settings.voice_mode == "push")
     icon_url = "data:image/png;base64," + base64.b64encode(ICON_PNG.read_bytes()).decode()
     html = UI_HTML.read_text(encoding="utf-8").replace("{{ICON}}", icon_url)
     ui.window = webview.create_window(
         "Sidekick", html=html, js_api=api, width=440, height=760, min_size=(360, 520)
     )
-    webview.start(_background, (ui, api), icon=str(ICON_ICO))
+    webview.start(_background, (ui, api, settings), icon=str(ICON_ICO))
 
     # Cửa sổ đã đóng: dừng micro/camera/giọng đọc rồi thoát hẳn (các luồng nền là daemon).
     if api._core:

@@ -37,6 +37,8 @@ class ToolResult:
     content: str  # gửi lại cho LLM
     icon: str  # hiển thị trên giao diện
     summary: str  # một dòng ngắn cho người dùng
+    reply: str = ""  # câu trả lời nói ngay khi lệnh được xử lý trực tiếp (không qua LLM)
+    ok: bool = True
 
 
 # ---------------------------------------------------------------- nhắc việc
@@ -123,6 +125,72 @@ def fmt_due(due: datetime) -> str:
     return f"{due:%H:%M} {day}"
 
 
+def fmt_spoken(due: datetime) -> str:
+    """Giờ để đọc thành tiếng, đúng buổi: '1 giờ 8 phút sáng', '8 giờ tối mai'."""
+    h, m = due.hour, due.minute
+    part = "sáng" if h < 11 else "trưa" if h < 13 else "chiều" if h < 18 else "tối"
+    h12 = h if h <= 12 else h - 12
+    h12 = 12 if h12 == 0 else h12
+    text = f"{h12} giờ" + (" rưỡi" if m == 30 else f" {m} phút" if m else "") + f" {part}"
+    days = (due.date() - datetime.now().date()).days
+    return text + ("" if days == 0 else " mai" if days == 1 else f" ngày {due:%d/%m}")
+
+
+def fmt_duration(minutes: float) -> str:
+    if minutes < 1:
+        return f"{round(minutes * 60)} giây"
+    if minutes >= 60 and minutes % 60 == 0:
+        return f"{int(minutes // 60)} tiếng"
+    if minutes > 60:
+        return f"{int(minutes // 60)} tiếng {int(minutes % 60)} phút"
+    return f"{minutes:g} phút"
+
+
+VI_NUMBERS = {
+    "một": 1, "hai": 2, "ba": 3, "bốn": 4, "tư": 4, "năm": 5, "sáu": 6, "bảy": 7, "tám": 8, "chín": 9,
+    "mười": 10, "mười một": 11, "mười hai": 12, "mười lăm": 15, "hai mươi": 20, "ba mươi": 30, "nửa": 0.5,
+}
+_NUM = r"(\d+(?:[.,]\d+)?|" + "|".join(sorted(VI_NUMBERS, key=len, reverse=True)) + r")"
+
+
+def _num(s: str) -> float:
+    s = s.strip().lower()
+    return VI_NUMBERS[s] if s in VI_NUMBERS else float(s.replace(",", "."))
+
+
+def parse_vi_clock(text: str) -> datetime | None:
+    """'8 giờ tối', '3 giờ rưỡi chiều', '7h30 sáng mai', '15:30' -> thời điểm sắp tới gần nhất."""
+    m = re.search(
+        r"(?P<h>\d{1,2})\s*(?:giờ|h|:)\s*(?P<m>\d{1,2}|rưỡi)?\s*(?:phút)?\s*"
+        r"(?P<part>sáng|trưa|chiều|tối|đêm)?\s*(?P<day>mai|ngày mai)?",
+        text.lower(),
+    )
+    if not m:
+        return None
+    hour = int(m.group("h"))
+    minute = 30 if m.group("m") == "rưỡi" else int(m.group("m") or 0)
+    part = m.group("part")
+    if part in ("chiều", "tối") and hour < 12:
+        hour += 12
+    elif part == "trưa" and hour < 11:
+        hour += 12
+    elif part == "đêm" and hour == 12:
+        hour = 0
+    if hour > 23 or minute > 59:
+        return None
+    now = datetime.now()
+    due = now.replace(hour=hour, minute=minute, second=0, microsecond=0)
+    if m.group("day"):
+        due += timedelta(days=1)
+    elif due <= now:
+        # "8 giờ" lúc 9 giờ sáng: nếu không nói buổi thì thử 12 tiếng sau trước, rồi mới sang ngày mai
+        if not part and hour < 12 and due + timedelta(hours=12) > now:
+            due += timedelta(hours=12)
+        else:
+            due += timedelta(days=1)
+    return due
+
+
 # ---------------------------------------------------------------- mở ứng dụng / web / thư mục
 
 # Ứng dụng có sẵn của Windows (không có shortcut .lnk trong Start Menu) và tên gọi thân mật.
@@ -136,6 +204,7 @@ APP_ALIASES = {
     "control panel": "control.exe", "cài đặt": "ms-settings:", "settings": "ms-settings:",
     "vs code": "visual studio code", "vscode": "visual studio code", "code": "visual studio code",
     "chrome": "google chrome", "word": "word", "excel": "excel", "powerpoint": "powerpoint",
+    "máy tính bỏ túi": "calc.exe", "máy tính cầm tay": "calc.exe", "trình duyệt": "google chrome",
 }
 
 SITES = {
@@ -146,40 +215,112 @@ SITES = {
     "google maps": "https://maps.google.com", "bản đồ": "https://maps.google.com", "chatgpt": "https://chatgpt.com",
     "claude": "https://claude.ai", "stack overflow": "https://stackoverflow.com", "linkedin": "https://www.linkedin.com",
 }
+# Cách nhận dạng giọng nói hay ghi tên trang theo phiên âm
+for _alias in ("you tube", "du túp", "diu túp", "iu túp", "yu túp", "du tub", "giu túp", "ziu túp"):
+    SITES[_alias] = SITES["youtube"]
+for _alias in ("phây búc", "phê búc", "face book"):
+    SITES[_alias] = SITES["facebook"]
+SITES["da lô"] = SITES["zalo"]
 
 
-def _start_menu_shortcuts() -> dict[str, Path]:
-    roots = [
-        Path(os.environ.get("ProgramData", r"C:\ProgramData")) / "Microsoft/Windows/Start Menu/Programs",
-        Path(os.environ.get("APPDATA", "")) / "Microsoft/Windows/Start Menu/Programs",
-    ]
-    found: dict[str, Path] = {}
-    for root in roots:
-        if root.exists():
-            for lnk in root.rglob("*.lnk"):
-                name = lnk.stem.lower()
-                if not any(w in name for w in ("uninstall", "gỡ cài", "readme", "help")):
-                    found.setdefault(name, lnk)
-    return found
+SITE_NAMES = {
+    "youtube": "YouTube", "github": "GitHub", "tiktok": "TikTok", "chatgpt": "ChatGPT", "linkedin": "LinkedIn",
+    "vnexpress": "VnExpress", "stack overflow": "Stack Overflow", "google drive": "Google Drive", "google maps": "Google Maps",
+}
 
 
-def find_app(name: str) -> tuple[str, str] | None:
-    """Trả (tên hiển thị, đích để mở) hoặc None."""
+@dataclass(frozen=True)
+class App:
+    name: str  # tên hiển thị
+    target: str  # đường dẫn .lnk hoặc "shell:AppsFolder\<AppID>" (app Microsoft Store như Teams)
+
+
+_apps_cache: dict[str, App] | None = None
+_apps_lock = threading.Lock()
+
+
+def installed_apps() -> dict[str, App]:
+    """Mọi app trong Start Menu: shortcut .lnk + app Microsoft Store (Get-StartApps). Kết quả được cache."""
+    global _apps_cache
+    with _apps_lock:
+        if _apps_cache is not None:
+            return _apps_cache
+        found: dict[str, App] = {}
+        roots = [
+            Path(os.environ.get("ProgramData", r"C:\ProgramData")) / "Microsoft/Windows/Start Menu/Programs",
+            Path(os.environ.get("APPDATA", "")) / "Microsoft/Windows/Start Menu/Programs",
+        ]
+        for root in roots:
+            if root.exists():
+                for lnk in root.rglob("*.lnk"):
+                    found.setdefault(lnk.stem.lower(), App(lnk.stem, str(lnk)))
+        if os.name == "nt":
+            try:
+                import subprocess
+
+                out = subprocess.run(
+                    ["powershell", "-NoProfile", "-Command",
+                     "[Console]::OutputEncoding=[Text.Encoding]::UTF8; Get-StartApps | ConvertTo-Json -Compress"],
+                    capture_output=True, timeout=15, creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
+                ).stdout.decode("utf-8", "ignore")
+                items = json.loads(out) if out.strip() else []
+                for it in items if isinstance(items, list) else [items]:
+                    name, app_id = it.get("Name", ""), it.get("AppID", "")
+                    # chỉ lấy app Store (AppID dạng Package!App); app thường đã có shortcut .lnk ở trên
+                    if name and "!" in app_id:
+                        found.setdefault(name.lower(), App(name, "shell:AppsFolder\\" + app_id))
+            except Exception:
+                pass
+        _apps_cache = {
+            k: v for k, v in found.items() if not any(w in k for w in ("uninstall", "gỡ cài", "readme", "help"))
+        }
+        return _apps_cache
+
+
+# Cách nhận dạng giọng nói hay ghi tên app theo phiên âm tiếng Việt (chỉ dùng trong lệnh mở).
+APP_SOUNDS = {
+    "tim": "teams", "tim s": "teams", "tím": "teams", "team": "teams", "đít cọt": "discord", "đi cọt": "discord",
+    "đít co": "discord", "tê lê gram": "telegram", "te le gram": "telegram", "sờ tim": "steam", "x tim": "steam",
+    "ếch xen": "excel", "ét xen": "excel", "uốt": "word", "pao pô in": "powerpoint", "va lô ran": "valorant",
+    "crôm": "google chrome", "cờ rôm": "google chrome", "ét": "microsoft edge",
+    "out lúc": "outlook", "ao lúc": "outlook", "nốt pát": "notepad", "da lô": "zalo",
+}
+
+
+def find_app(name: str, fuzzy: bool = True) -> App | None:
     key = name.lower().strip()
+    key = APP_SOUNDS.get(key, key)
     target = APP_ALIASES.get(key, key)
     if target.endswith(".exe") or target.endswith(":"):
-        return name, target
-    shortcuts = _start_menu_shortcuts()
-    if target in shortcuts:
-        return shortcuts[target].stem, str(shortcuts[target])
-    contains = [n for n in shortcuts if target in n]
-    if contains:
-        best = min(contains, key=len)
-        return shortcuts[best].stem, str(shortcuts[best])
-    close = difflib.get_close_matches(target, list(shortcuts), n=1, cutoff=0.6)
-    if close:
-        return shortcuts[close[0]].stem, str(shortcuts[close[0]])
+        return App(name, target)
+    apps = installed_apps()
+    for wanted in dict.fromkeys([target, target + "s", target.removesuffix("s")]):  # "team" ~ "teams"
+        if wanted in apps:
+            return apps[wanted]
+        word = re.compile(rf"(?<!\w){re.escape(wanted)}(?!\w)")
+        matches = [n for n in apps if word.search(n)]
+        if matches:
+            return apps[min(matches, key=len)]
+    if fuzzy:
+        close = difflib.get_close_matches(target, list(apps), n=1, cutoff=0.75)
+        if close:
+            return apps[close[0]]
     return None
+
+
+# Ứng dụng phổ biến: tên của chúng được "mồi" cho nhận dạng giọng nói để nghe đúng (nếu máy có cài).
+POPULAR_APPS = [
+    "microsoft teams", "zalo", "discord", "telegram", "messenger", "steam", "google chrome", "microsoft edge", "cốc cốc",
+    "word", "excel", "powerpoint", "outlook", "onenote", "visual studio code", "notion", "spotify",
+    "obs studio", "figma", "postman", "skype", "teamviewer", "ultraviewer", "valorant", "league of legends",
+]
+
+
+def vocabulary_hint(limit: int = 20) -> str:
+    """Tên các app phổ biến có trên máy, để thêm vào câu mồi cho Whisper."""
+    apps = installed_apps()
+    names = [apps[n].name for n in POPULAR_APPS if n in apps]
+    return ", ".join(names[:limit])
 
 
 KNOWN_FOLDERS = {
@@ -188,6 +329,36 @@ KNOWN_FOLDERS = {
     "pictures": "Pictures", "ảnh": "Pictures", "hình ảnh": "Pictures", "music": "Music", "nhạc": "Music",
     "videos": "Videos", "video": "Videos",
 }
+
+
+def resolve_target(target: str, exact_only: bool = False) -> tuple[str, str, str] | None:
+    """Tên người dùng nói -> (loại, tên hiển thị, đích). Loại: 'app' | 'site' | 'folder'. Không chắc thì None.
+
+    Thứ tự: app đã cài (khớp tên) -> trang web quen -> thư mục -> địa chỉ web -> app gần giống tên.
+    """
+    key = re.sub(r"\s+", " ", target.lower().strip(" .,!?"))
+    key = re.sub(r"^(?:cái|trang|trang web|web|ứng dụng|app|phần mềm|chương trình)\s+", "", key)
+    is_folder = key.startswith("thư mục ")
+    key = key.removeprefix("thư mục ").strip()
+    if not key or len(key.split()) > 5:
+        return None
+    if not is_folder:
+        if app := find_app(key, fuzzy=False):
+            return "app", app.name, app.target
+        if key in SITES:
+            url = SITES[key]
+            return "site", SITE_NAMES.get(key) or next((SITE_NAMES.get(k, k.title()) for k, v in SITES.items() if v == url), key), url
+    if key in KNOWN_FOLDERS:
+        return "folder", KNOWN_FOLDERS[key], str(Path.home() / KNOWN_FOLDERS[key])
+    if is_folder:
+        return None
+    if re.fullmatch(r"(https?://)?[\w-]+(\.[\w-]+)+(/\S*)?", key):
+        return "site", key, key if key.startswith("http") else "https://" + key
+    if exact_only:
+        return None
+    if found := find_app(key):
+        return "app", found.name, found.target
+    return None
 
 
 # ---------------------------------------------------------------- Internet
@@ -231,8 +402,193 @@ REALTIME_RE = re.compile(
 )
 
 
+_ME = r"(?:\s+(?:giúp|cho|hộ))?(?:\s+(?:mình|tôi|tớ|em|anh|chị))?"
+_TAIL = r"(?:\s+(?:giúp|cho|hộ)(?:\s+(?:mình|tôi|tớ|em))?)?(?:\s+(?:lên|đi|ra|nhé|nha|với|nào|cái|luôn))*"
+OPEN_RE = re.compile(
+    rf"^(?:hãy\s+|làm ơn\s+)?(?:mở|bật|khởi động|chạy|vào|open|launch){_ME}\s+(?P<target>.+?){_TAIL}$", re.IGNORECASE
+)
+_UNIT = r"(?P<unit>giây|phút|tiếng|giờ)"
+TIMER_RE = re.compile(rf"^(?:đặt\s+|bật\s+)?(?:hẹn giờ|bấm giờ|đếm ngược|timer){_ME}\s+{_NUM}\s*{_UNIT}", re.IGNORECASE)
+REMIND_AFTER_RE = re.compile(
+    rf"^(?:hãy\s+)?nhắc{_ME}(?P<msg>.*?)\s*(?:sau|trong)\s+{_NUM}\s*{_UNIT}(?:\s+nữa)?(?P<msg2>.*)$", re.IGNORECASE
+)
+REMIND_AT_RE = re.compile(rf"^(?:hãy\s+)?nhắc{_ME}(?P<msg>.*?)\s*(?:vào\s+)?lúc\s+(?P<time>.+)$", re.IGNORECASE)
+REMIND_AT_FIRST_RE = re.compile(rf"^(?:vào\s+)?lúc\s+(?P<time>.+?)\s+nhắc{_ME}\s*(?P<msg>.*)$", re.IGNORECASE)
+
+
+# Cách nói tự nhiên: "Sidekick ơi, mở YouTube lên cho tôi xem", "cho tôi xem YouTube", "nghe nhạc trên YouTube".
+ADDRESS_RE = re.compile(r"^(?:(?:sidekick|bạn|ê|này|alo|hey|ok)(?:\s+ơi)?\s*[,.!]?\s+)+", re.IGNORECASE)
+OPEN_VERB_RE = re.compile(r"(?<!\w)(mở|bật|khởi động|chạy|vào|xem|nghe|coi|open|launch)(?!\w)", re.IGNORECASE)
+QUESTION_RE = re.compile(
+    r"(làm sao|làm thế nào|như thế nào|thế nào|tại sao|vì sao|cách nào|cách để|là gì|có nên|bằng cách|\?$)", re.IGNORECASE
+)
+FILLER_WORDS = {
+    "giúp", "cho", "hộ", "mình", "tôi", "tớ", "em", "anh", "chị", "lên", "đi", "ra", "nhé", "nha", "với", "nào",
+    "cái", "luôn", "trang", "web", "ứng", "dụng", "app", "xem", "nghe", "coi", "bạn", "ơi", "trên", "giùm", "dùm",
+    "sidekick", "được", "không", "đang", "muốn", "hãy", "làm", "ơn", "một", "chút", "đó", "này", "thử",
+}
+
+
+def find_open_target(text: str) -> str | None:
+    """Tìm thứ cần mở ở bất kỳ đâu sau động từ mở/bật/xem...; chỉ nhận tên khớp chính xác (không đoán mò)."""
+    if QUESTION_RE.search(text):
+        return None
+    verb = OPEN_VERB_RE.search(text)
+    if not verb:
+        return None
+    words = re.sub(r"[^\w\s./:-]", " ", text[verb.end():]).split()
+    for n in (3, 2, 1):
+        for i in range(len(words) - n + 1):
+            chunk = words[i : i + n]
+            if chunk[0].lower() in FILLER_WORDS or chunk[-1].lower() in FILLER_WORDS:
+                continue
+            candidate = " ".join(chunk)
+            found = resolve_target(candidate, exact_only=True) if len(candidate) >= 2 else None
+            # "nghe nhạc trên YouTube" không có nghĩa là mở thư mục Music: thư mục chỉ khi nói rõ "thư mục".
+            if found and (found[0] != "folder" or "thư mục" in text.lower()):
+                return candidate
+    return None
+
+
+_YT = r"(?:youtube|you tube|du túp|diu túp|iu túp|yu túp)"
+MEDIA_VERB_RE = re.compile(r"(?<!\w)(mở|bật|phát|chơi|nghe|xem|tìm|play)(?!\w)", re.IGNORECASE)
+MEDIA_KIND_RE = re.compile(r"(?<!\w)(?:bài hát|bài nhạc|ca khúc|bài|video|clip|mv|nhạc)\s+(?P<q>.+)$", re.IGNORECASE)
+ON_YT_RE = re.compile(rf"^(?P<q>.+?)\s+(?:trên|ở|qua|bằng)\s+{_YT}(?P<rest>.*)$", re.IGNORECASE)
+MEDIA_TAIL_RE = re.compile(
+    r"(?:\s+(?:cho|giúp|hộ|giùm)(?:\s+(?:mình|tôi|tớ|em|anh|chị))?|\s+(?:đi|nhé|nha|với|lên|nào|luôn|nghe|xem))+$",
+    re.IGNORECASE,
+)
+
+
+# Tìm kiếm ngay trên trang: "tìm bài thất tình trên YouTube", "mở Shopee tìm tai nghe", "tìm trên Google cách nấu phở"
+SEARCH_URLS = {
+    "youtube": "https://www.youtube.com/results?search_query={}",
+    "google": "https://www.google.com/search?q={}",
+    "shopee": "https://shopee.vn/search?keyword={}",
+    "lazada": "https://www.lazada.vn/catalog/?q={}",
+    "tiki": "https://tiki.vn/search?q={}",
+    "tiktok": "https://www.tiktok.com/search?q={}",
+    "facebook": "https://www.facebook.com/search/top?q={}",
+    "github": "https://github.com/search?q={}",
+    "wikipedia": "https://vi.wikipedia.org/w/index.php?search={}",
+    "wiki": "https://vi.wikipedia.org/w/index.php?search={}",
+    "spotify": "https://open.spotify.com/search/{}",
+    "google maps": "https://www.google.com/maps/search/{}",
+    "bản đồ": "https://www.google.com/maps/search/{}",
+    "vnexpress": "https://timkiem.vnexpress.net/?q={}",
+    "stack overflow": "https://stackoverflow.com/search?q={}",
+}
+SEARCH_SITE_ALIASES = {"you tube": "youtube", "du túp": "youtube", "diu túp": "youtube", "iu túp": "youtube",
+                       "gu gồ": "google", "phây búc": "facebook", "sô pi": "shopee", "tóp tóp": "tiktok"}
+_SITE = "|".join(re.escape(k) for k in sorted([*SEARCH_URLS, *SEARCH_SITE_ALIASES], key=len, reverse=True))
+_FIND = r"(?:tìm kiếm|tìm|search|tra cứu|tra)"
+_ON = r"(?<!\w)(?:trên|ở|trong|bằng)"
+_ME_ = r"(?:\s+(?:giúp|cho|hộ))?(?:\s+(?:mình|tôi|tớ|em))?"
+SITE_SEARCH_RES = [
+    # tìm X trên YouTube
+    re.compile(rf"(?<!\w){_FIND}{_ME_}(?:\s+(?:về|xem))?\s+(?P<q>.+?)\s+{_ON}\s+(?P<site>{_SITE})(?!\w)", re.IGNORECASE),
+    # tìm trên YouTube X
+    re.compile(rf"(?<!\w){_FIND}{_ME_}\s+{_ON}\s+(?P<site>{_SITE})(?!\w){_ME_}\s+(?:về\s+)?(?P<q>.+)", re.IGNORECASE),
+    # trên YouTube tìm X
+    re.compile(rf"{_ON}\s+(?P<site>{_SITE})(?!\w)\s+{_FIND}{_ME_}\s+(?:về\s+)?(?P<q>.+)", re.IGNORECASE),
+    # mở YouTube (rồi/và) tìm X
+    re.compile(rf"(?<!\w)(?:mở|vào|bật)\s+(?P<site>{_SITE})(?!\w)(?:\s+(?:rồi|và|để))?\s+{_FIND}{_ME_}\s+(?P<q>.+)", re.IGNORECASE),
+]
+
+
+def find_site_search(text: str) -> tuple[str, str] | None:
+    """Trả (tên trang, từ khóa) nếu người dùng muốn tìm kiếm ngay trên một trang cụ thể."""
+    for pattern in SITE_SEARCH_RES:
+        if m := pattern.search(text):
+            site = m.group("site").lower()
+            site = SEARCH_SITE_ALIASES.get(site, site)
+            query = MEDIA_TAIL_RE.sub("", m.group("q")).strip(" ,.")
+            query = re.sub(r"^(?:về|xem|kiếm)\s+", "", query, flags=re.IGNORECASE)
+            if query and not all(w in FILLER_WORDS for w in query.lower().split()):
+                return site, query
+    return None
+
+
+# Nhận dạng giọng nói hay nghe "Mở" ở đầu câu thành "Mà", "Màu"... (đo trên giọng người dùng).
+MISHEARD_OPEN_RE = re.compile(r"^(?:mà|màu|mạ|mỡ|mớ|mổ|mờ|mỏ|mợ)\s+", re.IGNORECASE)
+
+
+def find_youtube_query(text: str) -> str | None:
+    """'Mở bài hát Thất tình trên YouTube cho tôi' -> 'Thất tình'. Không có tên bài/video thì None."""
+    if QUESTION_RE.search(text) or re.search(r"(?<!\w)(gì|nào)(?!\w)", text, re.IGNORECASE):
+        return None
+    verb = MEDIA_VERB_RE.search(text)
+    if not verb:
+        return None
+    rest = text[verb.end():].strip()
+    # "mở YouTube bài X" / "mở cho tôi trên YouTube bài X": bỏ phần nói về YouTube ở đầu
+    rest = re.sub(rf"^(?:(?:cho|giúp|hộ)\s+)?(?:(?:mình|tôi|tớ|em)\s+)?(?:(?:trên|trong)\s+)?{_YT}\s+", "", rest, flags=re.IGNORECASE)
+    m = MEDIA_KIND_RE.search(rest)
+    has_kind = m is not None
+    query = m.group("q") if m else rest
+    if yt := ON_YT_RE.match(query):
+        query = yt.group("q")
+    elif not has_kind:
+        return None  # "mở X" không nói bài hát/video, cũng không nói "trên YouTube": không phải lệnh phát
+    query = re.sub(rf"^(?:trên|ở|qua|bằng)\s+{_YT}(?!\w).*$", "", query, flags=re.IGNORECASE)  # "nghe nhạc trên YouTube"
+    query = MEDIA_TAIL_RE.sub("", query).strip(" ,.")
+    words = query.lower().split()
+    if not words or all(w in FILLER_WORDS for w in words) or re.fullmatch(_YT, query.lower()):
+        return None
+    return query
+
+
+def _clean_msg(*parts: str) -> str:
+    msg = " ".join(p.strip() for p in parts if p and p.strip())
+    msg = re.sub(r"^(?:là|để|rằng|nhớ|về việc|về|phải)\s+", "", msg.strip(" ,.")).strip()
+    msg = re.sub(r"\s+(?:nhé|nha|với|nhá|đi)$", "", msg).strip(" ,.")
+    return msg[:1].upper() + msg[1:] if msg else "Đến giờ rồi"
+
+
+def _minutes(num: str, unit: str) -> float:
+    n = _num(num)
+    return n / 60 if unit == "giây" else n * 60 if unit in ("tiếng", "giờ") else n
+
+
 def route_intent(text: str, allow_internet: bool) -> tuple[str, dict] | None:
-    t = text.strip().rstrip(".!?")
+    """Lệnh rõ ràng -> (tên công cụ, tham số). None = để LLM tự hiểu."""
+    t = re.sub(r"\s+", " ", text.strip().rstrip(".!?"))
+    t = ADDRESS_RE.sub("", t)  # bỏ lời gọi ở đầu câu: "Sidekick ơi, ..."
+    routed = _route(t, allow_internet)
+    if routed is None and MISHEARD_OPEN_RE.match(t):
+        # "Mà bài hát Thất Tình trên YouTube" -> thử lại như "Mở bài hát ..."; chỉ nhận nếu phần sau đúng là lệnh mở/phát
+        retry = _route(MISHEARD_OPEN_RE.sub("Mở ", t), allow_internet)
+        if retry and retry[0] in {"open_target", "play_youtube", "search_site"}:
+            return retry
+    return routed
+
+
+def _route(t: str, allow_internet: bool) -> tuple[str, dict] | None:
+    # Tìm kiếm ngay trên một trang cụ thể (YouTube, Google, Shopee...)
+    if found := find_site_search(t):
+        return "search_site", {"site": found[0], "query": found[1]}
+
+    # Hẹn giờ / nhắc việc
+    if m := TIMER_RE.match(t):
+        minutes = _minutes(m.group(1), m.group("unit"))
+        return "set_reminder", {"message": f"Hết {fmt_duration(minutes)} rồi", "in_minutes": minutes}
+    if m := REMIND_AFTER_RE.match(t):
+        return "set_reminder", {"message": _clean_msg(m.group("msg"), m.group("msg2")),
+                                "in_minutes": _minutes(m.group(2), m.group("unit"))}
+    for pattern in (REMIND_AT_RE, REMIND_AT_FIRST_RE):
+        if (m := pattern.match(t)) and (due := parse_vi_clock(m.group("time"))):
+            return "set_reminder", {"message": _clean_msg(m.group("msg")), "at_time": due.strftime("%Y-%m-%d %H:%M")}
+
+    # Phát bài hát / video trên YouTube
+    if query := find_youtube_query(t):
+        return "play_youtube", {"query": query}
+
+    # Mở app / trang web / thư mục: chỉ khi tìm thấy đúng thứ cần mở ("mở rộng ..." không khớp gì -> LLM)
+    if (m := OPEN_RE.match(t)) and resolve_target(m.group("target")):
+        return "open_target", {"target": m.group("target")}
+    if target := find_open_target(t):
+        return "open_target", {"target": target}
+
     if m := NOTE_RE.match(t):
         content = m.group("content").strip()
         if len(content) >= 3:
@@ -286,21 +642,68 @@ class Toolbox:
                 _fn("get_weather", "Xem thời tiết hiện tại và hôm nay của một địa điểm.", {"location": s}, ["location"]),
             ]
 
+    INTERNAL = {"open_target", "play_youtube", "search_site"}  # chỉ dùng cho lệnh xử lý trực tiếp, không đưa cho LLM
+
+    def _t_search_site(self, site: str, query: str) -> ToolResult:
+        url = SEARCH_URLS[site].format(urllib.parse.quote(query))
+        webbrowser.open(url)
+        name = SITE_NAMES.get(site, site.title())
+        return ToolResult(f"Đã mở kết quả tìm '{query}' trên {name} ({url})", "🔎", f"Tìm trên {name}: {query}",
+                          reply=f"Đây là kết quả tìm {query} trên {name}.")
+
+    def _t_play_youtube(self, query: str) -> ToolResult:
+        """Tìm trên YouTube và mở luôn video đầu tiên (tự phát); không lấy được thì mở trang kết quả tìm kiếm."""
+        search_url = "https://www.youtube.com/results?search_query=" + urllib.parse.quote(query)
+        url, title = search_url, query
+        if self.settings.allow_internet:
+            try:
+                html = _http_get(search_url, timeout=6).decode("utf-8", "ignore")
+                if m := re.search(r'"videoId":"([\w-]{11})"', html):
+                    url = f"https://www.youtube.com/watch?v={m.group(1)}"
+                    if t := re.search(r'"title":\{"runs":\[\{"text":"((?:[^"\\]|\\.)+)"', html):
+                        title = json.loads(f'"{t.group(1)}"')
+            except Exception:
+                pass
+        webbrowser.open(url)
+        return ToolResult(f"Đã mở trên YouTube: {title} ({url})", "▶️", f"Đang phát: {title}",
+                          reply=f"Đang mở {title} trên YouTube.")
+
     def run(self, name: str, args: dict) -> ToolResult:
         fn = getattr(self, f"_t_{name}", None)
-        if fn is None or name not in {t["function"]["name"] for t in self.schemas}:
-            return ToolResult(f"Không có công cụ {name}.", "⚠️", f"Không có công cụ {name}")
+        if fn is None or name not in {t["function"]["name"] for t in self.schemas} | self.INTERNAL:
+            return ToolResult(f"Không có công cụ {name}.", "⚠️", f"Không có công cụ {name}", ok=False)
         try:
             return fn(**{k: v for k, v in args.items() if v not in (None, "")})
         except Exception as e:  # trả lỗi cho LLM để nó giải thích với người dùng
-            return ToolResult(f"Lỗi khi chạy {name}: {e}", "⚠️", f"Không làm được: {e}")
+            return ToolResult(f"Lỗi khi chạy {name}: {e}", "⚠️", f"Không làm được: {e}",
+                              reply=f"Xin lỗi, mình không làm được: {e}", ok=False)
 
     # --- nhắc việc
     def _t_set_reminder(self, message: str, in_minutes: float | None = None, at_time: str | None = None) -> ToolResult:
         due = parse_due(in_minutes, at_time)
         self.reminders.add(message, due)
         when = fmt_due(due)
-        return ToolResult(f"Đã đặt nhắc lúc {when}: {message}", "⏰", f"Sẽ nhắc lúc {when}: {message}")
+        spoken = fmt_spoken(due)
+        if in_minutes is not None:
+            reply = f"Được, {fmt_duration(float(in_minutes))} nữa, tức {spoken}, mình sẽ nhắc bạn: {message}."
+        else:
+            reply = f"Được, {spoken} mình sẽ nhắc bạn: {message}."
+        return ToolResult(f"Đã đặt nhắc lúc {when} ({spoken}): {message}", "⏰", f"Sẽ nhắc lúc {when}: {message}", reply)
+
+    # --- mở (lệnh trực tiếp)
+    def _t_open_target(self, target: str) -> ToolResult:
+        found = resolve_target(target)
+        if found is None:
+            return ToolResult(f"Không tìm thấy '{target}'.", "⚠️", f"Không tìm thấy {target}",
+                              reply=f"Mình không tìm thấy {target} trên máy.", ok=False)
+        kind, label, dest = found
+        if kind == "site":
+            webbrowser.open(dest)
+            return ToolResult(f"Đã mở {dest}.", "🌐", f"Đã mở {label}", reply=f"Đã mở {label}.")
+        os.startfile(dest)
+        icon = "📂" if kind == "folder" else "🚀"
+        what = f"thư mục {label}" if kind == "folder" else label
+        return ToolResult(f"Đã mở {what}.", icon, f"Đã mở {what}", reply=f"Đã mở {what}.")
 
     def _t_list_reminders(self) -> ToolResult:
         items = self.reminders.pending()
@@ -321,9 +724,8 @@ class Toolbox:
         found = find_app(name)
         if not found:
             return ToolResult(f"Không tìm thấy ứng dụng '{name}' trên máy.", "⚠️", f"Không tìm thấy ứng dụng {name}")
-        label, target = found
-        os.startfile(target)
-        return ToolResult(f"Đã mở {label}.", "🚀", f"Đã mở {label}")
+        os.startfile(found.target)
+        return ToolResult(f"Đã mở {found.name}.", "🚀", f"Đã mở {found.name}")
 
     def _t_open_website(self, site: str) -> ToolResult:
         key = site.lower().strip()
@@ -357,7 +759,7 @@ class Toolbox:
         if self.kb is not None:  # để hỏi lại được ngay ("hôm trước mình ghi gì về...")
             self.kb.add_chunks([{"id": f"notes#{time.time_ns()}", "source": "ghi chú",
                                  "title": f"Ghi chú {stamp}", "text": content.strip()}])
-        return ToolResult(f"Đã lưu ghi chú: {content}", "📝", "Đã lưu ghi chú")
+        return ToolResult(f"Đã lưu ghi chú: {content}", "📝", "Đã lưu ghi chú", reply="Đã ghi lại rồi nhé.")
 
     # --- Internet
     def _t_web_search(self, query: str) -> ToolResult:

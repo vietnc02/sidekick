@@ -29,15 +29,13 @@ def make_hand(fingers: set[str], thumb: str) -> list:
 @pytest.mark.parametrize(
     ("fingers", "thumb", "expected"),
     [
-        ({"index"}, "in", "simpler"),
-        ({"index", "middle"}, "in", "example"),
-        ({"index", "middle", "ring"}, "in", "compare"),
-        ({"index", "middle", "ring", "pinky"}, "out", "stop"),
-        ({"pinky"}, "out", "repeat"),  # 🤙
-        (set(), "up", "understood"),
-        (set(), "in", None),  # nắm tay: tư thế nghỉ tự nhiên, không được tính là cử chỉ
+        ({"index", "middle", "ring", "pinky"}, "out", "pause"),  # 🖐️
+        (set(), "up", "resume"),  # 👍
+        (set(), "in", "stop"),  # ✊
+        ({"pinky"}, "out", "quit"),  # 🤙
         (set(), "out", None),  # ngón cái chìa ngang, không phải 👍
-        ({"index", "pinky"}, "in", None),  # cử chỉ không định nghĩa
+        ({"index"}, "in", None),  # 1 ngón: không còn là cử chỉ
+        ({"index", "middle"}, "in", None),
         ({"index", "middle", "ring", "pinky"}, "in", None),  # 4 ngón, ngón cái gập
     ],
 )

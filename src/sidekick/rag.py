@@ -108,10 +108,14 @@ class KnowledgeBase:
     def is_empty(self) -> bool:
         return self.table is None
 
+    def clear(self) -> None:
+        if TABLE in self.db.table_names():
+            self.db.drop_table(TABLE)
+
     def embed(self, texts: list[str]) -> list[list[float]]:
         options = {"num_gpu": 0} if self.settings.embed_on_cpu else None
         resp = ollama.embed(
-            model=self.settings.embed_model, input=texts, options=options, keep_alive="30m"
+            model=self.settings.embed_model, input=texts, options=options, keep_alive=self.settings.llm_keep_alive
         )
         return resp.embeddings
 
@@ -194,10 +198,12 @@ def ingest_cli() -> None:
         for i, sec in enumerate(re.split(r"^## ", notes, flags=re.MULTILINE)[1:]):
             title, _, body = sec.partition("\n")
             chunks.append({"id": f"notes#{i}", "source": "ghi chú", "title": title.strip(), "text": body.strip()})
+    kb = KnowledgeBase(settings)
     if not chunks:
-        print(f"Không có tài liệu nào trong {root}")
+        kb.clear()
+        print(f"Không có ghi chú hay tài liệu nào trong {root}: kho tra cứu để trống.")
         return
     t0 = time.perf_counter()
     print(f"Đang nhúng {len(chunks)} đoạn từ {len(files)} file bằng {settings.embed_model}...")
-    KnowledgeBase(settings).build(chunks)
+    kb.build(chunks)
     print(f"Xong sau {time.perf_counter() - t0:.0f}s. Đã lưu vào {settings.db_dir}")

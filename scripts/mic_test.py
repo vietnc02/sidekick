@@ -19,7 +19,7 @@ sys.stdout.reconfigure(encoding="utf-8")
 
 from sidekick.config import PROJECT_ROOT, load_settings  # noqa: E402
 
-SENTENCE = "Giải thích cho mình Docker là gì, rồi chi tiết hơn đi"
+SENTENCE = "Mở YouTube giúp tôi, rồi hẹn giờ mười phút nhé"
 SECONDS = 6
 SR = 16000
 OUT = PROJECT_ROOT / "data" / "recordings"

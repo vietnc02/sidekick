@@ -179,14 +179,13 @@
   <div class="intro">
     <img src="{{ICON}}" alt="">
     <h1>Sidekick</h1>
-    <p>Trợ lý AI cá nhân · giỏi nhất về IT · chạy ngay trên máy bạn</p>
+    <p>AI agent trợ lý cá nhân · chạy ngay trên máy bạn</p>
     <div class="gestures">
       <span>⏰ nhắc việc</span><span>🚀 mở app, web</span><span>🔎 tìm trên mạng</span>
       <span>🌤️ thời tiết</span><span>📝 ghi chú</span><span>📎 hỏi về tài liệu</span>
     </div>
     <div class="gestures">
-      <span>☝️ đơn giản hơn</span><span>✌️ ví dụ</span><span>🤟 so sánh</span>
-      <span>🖐️ dừng</span><span>🤙 nói lại</span><span>👍 hiểu rồi</span>
+      <span>🖐️ tạm dừng</span><span>👍 tiếp tục</span><span>✊ dừng hẳn</span><span>🤙 giữ 2s: tắt app</span>
     </div>
   </div>
 </main>
@@ -199,11 +198,9 @@
 </div>
 
 <div class="chips hidden" id="chips">
-  <button class="chip stop hidden" id="chipStop">⏹ Dừng</button>
-  <button class="chip" data-g="simpler">☝️ Đơn giản hơn</button>
-  <button class="chip" data-g="example">✌️ Ví dụ</button>
-  <button class="chip" data-g="compare">🤟 So sánh</button>
-  <button class="chip" data-g="repeat">🤙 Nói lại</button>
+  <button class="chip hidden" id="chipPause" data-g="pause">⏸ Tạm dừng</button>
+  <button class="chip hidden" id="chipResume" data-g="resume">▶ Tiếp tục</button>
+  <button class="chip stop hidden" id="chipStop" data-g="stop">⏹ Dừng hẳn</button>
 </div>
 
 <footer>
@@ -227,11 +224,10 @@
 const $ = (id) => document.getElementById(id);
 const chat = $("chat");
 const GESTURE_LABELS = {
-  simpler: "☝️ Đơn giản hơn", example: "✌️ Ví dụ", compare: "🤟 So sánh",
-  stop: "🖐️ Dừng", repeat: "🤙 Nói lại", understood: "👍 Hiểu rồi",
+  pause: "🖐️ Tạm dừng", resume: "👍 Tiếp tục", stop: "✊ Dừng hẳn", quit: "🤙 Tắt app (giữ 2 giây)",
 };
 const ICON = "{{ICON}}";
-let api = null, ready = false, micOn = false, camOn = false, botBubble = null, lastTime = 0, lastRow = null;
+let api = null, ready = false, pushToTalk = false, gDown = false, micOn = false, camOn = false, botBubble = null, lastTime = 0, lastRow = null;
 
 function call(name, ...args) { if (api && api[name]) api[name](...args); }
 
@@ -276,10 +272,11 @@ function systemLine(text, cls) {
 
 const STATUS = {
   loading: (d) => "Đang khởi động... " + (d || ""),
-  idle: () => micOn ? "Đang hoạt động · nói hoặc nhắn để hỏi" : "Đang hoạt động · nhắn để hỏi",
+  idle: () => pushToTalk ? "Bấm 🎤 hoặc giữ phím G để nói" : micOn ? "Đang hoạt động · nói hoặc nhắn để hỏi" : "Đang hoạt động · nhắn để hỏi",
   listening: (d) => "🎤 " + (d || "Đang nghe..."),
   thinking: (d) => d || "Đang suy nghĩ...",
   speaking: () => "🔊 Đang nói...",
+  paused: () => "⏸ Đã tạm dừng · 👍 hoặc ▶ để nói tiếp",
 };
 
 window.ui = {
@@ -287,12 +284,16 @@ window.ui = {
     $("status").textContent = (STATUS[state] || (() => state))(detail);
     $("status").classList.toggle("live", ["listening", "thinking", "speaking"].includes(state));
     $("btnMic").classList.toggle("listening", state === "listening");
-    $("chipStop").classList.toggle("hidden", !["thinking", "speaking"].includes(state));
+    const talking = ["thinking", "speaking"].includes(state);
+    $("chips").classList.toggle("hidden", !(talking || state === "paused"));
+    $("chipPause").classList.toggle("hidden", !talking);
+    $("chipResume").classList.toggle("hidden", state !== "paused");
+    $("chipStop").classList.toggle("hidden", !(talking || state === "paused"));
     if (state !== "loading" && !ready) {
       ready = true;
       $("avatar").classList.remove("offline");
       for (const id of ["msg", "btnMic", "btnCam", "btnReset", "btnAttach"]) $(id).disabled = false;
-      $("msg").focus();
+      if (!pushToTalk) $("msg").focus();  // để phím G dùng được ngay
     }
   },
   user(text, voice, stt) {
@@ -358,7 +359,10 @@ window.ui = {
     $("camLabel").textContent = candidate ? GESTURE_LABELS[candidate] : "Giơ tay trước camera";
     $("camBar").style.width = Math.round((progress || 0) * 100) + "%";
   },
-  mic(on) { micOn = on; $("btnMic").classList.toggle("off", !on); $("btnMic").title = on ? "Tắt micro" : "Bật micro"; },
+  mic(on) {
+    micOn = on; $("btnMic").classList.toggle("off", !on);
+    $("btnMic").title = pushToTalk ? "Bấm để nói (hoặc giữ phím G)" : on ? "Tắt micro" : "Bật micro";
+  },
   camera(on) {
     camOn = on; $("btnCam").classList.toggle("off", !on); $("btnCam").title = on ? "Tắt camera" : "Bật camera";
     $("cam").classList.toggle("hidden", !on);
@@ -380,18 +384,32 @@ function send() {
   if (!ready) return;
   const text = input.value.trim();
   if (text) { call("send", text); input.value = ""; updateSendIcon(); }
-  else call("gesture", "understood");
+  else call("gesture", "resume");
 }
 $("btnSend").onclick = send;
-$("btnMic").onclick = () => call("set_mic", !micOn);
+$("btnMic").onclick = () => call("mic_click");
+
+// Giữ phím G để nói, thả ra để gửi (khi không gõ trong ô chat). Esc để rời ô chat.
+document.addEventListener("keydown", (e) => {
+  if (e.key === "Escape" && document.activeElement === input) { input.blur(); return; }
+  if (!pushToTalk || !ready || e.repeat || gDown) return;
+  if (e.key.toLowerCase() !== "g" || e.ctrlKey || e.altKey || e.metaKey || document.activeElement === input) return;
+  e.preventDefault(); gDown = true; call("ptt_press");
+});
+document.addEventListener("keyup", (e) => {
+  if (gDown && e.key.toLowerCase() === "g") { gDown = false; call("ptt_release"); }
+});
+window.addEventListener("blur", () => { if (gDown) { gDown = false; call("ptt_release"); } });
 $("btnCam").onclick = () => call("set_camera", !camOn);
 $("btnReset").onclick = () => call("reset");
 $("btnAttach").onclick = () => call("attach");
-$("chipStop").onclick = () => call("stop");
 $("cam").onclick = () => $("cam").classList.toggle("small");
 for (const c of document.querySelectorAll(".chip[data-g]")) c.onclick = () => call("gesture", c.dataset.g);
 
-window.addEventListener("pywebviewready", () => { api = window.pywebview.api; call("ready"); });
+window.addEventListener("pywebviewready", () => {
+  api = window.pywebview.api;
+  api.ready().then((cfg) => { pushToTalk = !!(cfg && cfg.push_to_talk); if (pushToTalk) input.placeholder = "Aa  ·  giữ G để nói"; });
+});
 </script>
 </body>
 </html>

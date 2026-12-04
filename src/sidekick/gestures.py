@@ -49,14 +49,13 @@ class Gesture:
 
 
 GESTURES = {
-    "simpler": Gesture("simpler", "☝️", "Giải thích đơn giản hơn"),
-    "example": Gesture("example", "✌️", "Cho ví dụ thực tế"),
-    "compare": Gesture("compare", "🤟", "So sánh với khái niệm liên quan"),
-    "stop": Gesture("stop", "🖐️", "Dừng"),
-    "understood": Gesture("understood", "👍", "Hiểu rồi"),
-    # Không dùng nắm tay ✊: đó là tư thế tay nghỉ tự nhiên nhất, bị nhận nhầm liên tục.
-    "repeat": Gesture("repeat", "🤙", "Nói lại"),
+    "pause": Gesture("pause", "🖐️", "Tạm dừng"),
+    "resume": Gesture("resume", "👍", "Tiếp tục"),
+    "stop": Gesture("stop", "✊", "Dừng hẳn"),
+    "quit": Gesture("quit", "🤙", "Tắt app"),
 }
+# Tắt app phải giữ lâu hơn để không tắt nhầm.
+HOLD_SECONDS = {"quit": 2.0}
 
 # Chỉ nhận cử chỉ khi tay được GIƠ LÊN chủ động trước camera (không phải tay đang gõ phím, chống cằm...):
 MIN_PALM = 0.12  # cổ tay -> gốc ngón giữa phải dài >= 12% chiều cao khung hình (tay đủ gần camera)
@@ -103,19 +102,13 @@ def classify(image_lm, world_lm) -> str | None:
             a, b = image_lm[WRIST], image_lm[MIDDLE_MCP]
             palm = math.hypot((a.x - b.x) * 4 / 3, a.y - b.y)
             if image_lm[INDEX_MCP].y - image_lm[THUMB_TIP].y > palm * 0.6:
-                return "understood"
+                return "resume"  # 👍
             return None
-        return None  # nắm tay: bỏ qua
+        return "stop"  # ✊ nắm tay (chỉ tính khi giơ lên gần camera, xem is_deliberate)
     if fingers == [False, False, False, True] and f["thumb"]:
-        return "repeat"  # 🤙 ngón cái + ngón út
-    if fingers == [True, False, False, False]:
-        return "simpler"
-    if fingers == [True, True, False, False]:
-        return "example"
-    if fingers == [True, True, True, False]:
-        return "compare"
+        return "quit"  # 🤙 ngón cái + ngón út
     if count == 4 and f["thumb"]:
-        return "stop"
+        return "pause"  # 🖐️ xòe cả bàn tay
     return None
 
 
@@ -216,17 +209,17 @@ class GestureWatcher:
                 elif (
                     name
                     and not fired_current
-                    and now - since >= self.hold_s
+                    and now - since >= HOLD_SECONDS.get(name, self.hold_s)
                     and now - last_fired.get(name, 0) >= self.cooldown_s
                 ):
                     fired_current = True  # phải đổi/hạ tay rồi giơ lại mới phát tiếp
                     last_fired[name] = now
                     self.on_gesture(GESTURES[name])
 
-                if self.on_frame and frame_no % 3 == 0:  # ~5 khung/giây là đủ để xem trước
+                if self.on_frame and frame_no % 5 == 0:  # ~3 khung/giây là đủ để xem trước (đỡ tốn CPU)
                     preview = frame.copy()
                     self._draw(preview, result, None, 0, label=False)
-                    progress = min((now - since) / self.hold_s, 1.0) if candidate else 0.0
+                    progress = min((now - since) / HOLD_SECONDS.get(candidate, self.hold_s), 1.0) if candidate else 0.0
                     self.on_frame(preview, candidate, progress)
 
                 if self.show_window:

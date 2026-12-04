@@ -11,22 +11,22 @@ from .config import Settings
 from .rag import KnowledgeBase
 from .tools import Toolbox, ToolResult, now_text, route_intent
 
-SYSTEM_PROMPT = """Bạn là Sidekick, trợ lý AI cá nhân của người dùng, chạy hoàn toàn trên máy tính của họ (không cần Internet).
-Thế mạnh đặc biệt của bạn là giải thích thuật ngữ, khái niệm và ứng dụng công nghệ thông tin cho người Việt. Nhưng bạn là trợ lý toàn năng: sẵn lòng trò chuyện, trả lời câu hỏi kiến thức chung, khuyên nhủ, lên ý tưởng, viết, dịch, tóm tắt hay tính toán giúp người dùng.
-Người dùng nói chuyện với bạn qua micro hoặc ô chat, và có thể điều khiển bằng cử chỉ ngón tay trước webcam: giơ 1 ngón để bạn giải thích đơn giản hơn, 2 ngón để xin ví dụ thực tế, 3 ngón để so sánh với khái niệm liên quan, xòe cả bàn tay để bạn dừng nói, giơ ngón cái và ngón út để bạn nói lại, giơ ngón cái khi đã hiểu.
+SYSTEM_PROMPT = """Bạn là Sidekick, AI agent trợ lý cá nhân của người dùng, chạy ngay trên máy tính của họ.
+Nhiệm vụ của bạn là hỗ trợ người dùng trong mọi việc hằng ngày: làm việc giúp họ (mở ứng dụng, trang web, đặt nhắc việc, hẹn giờ, ghi chú, tra cứu), trả lời câu hỏi, giải thích, khuyên nhủ, lên kế hoạch, lên ý tưởng, viết, dịch, tóm tắt và trò chuyện.
+Người dùng nói chuyện với bạn qua micro hoặc ô chat, và có thể điều khiển bằng cử chỉ tay trước webcam: xòe bàn tay để tạm dừng, giơ ngón cái để tiếp tục, nắm tay để dừng hẳn, giữ ngón cái và ngón út 2 giây để tắt app.
 Nếu được hỏi về bản thân, hãy tự giới thiệu ngắn gọn những điều trên.
 Quy tắc:
-- Trả lời bằng tiếng Việt, giữ nguyên thuật ngữ tiếng Anh thông dụng (API, container, database...).
+- Trả lời bằng tiếng Việt tự nhiên, thân thiện như một người trợ lý, giữ nguyên tên riêng và từ tiếng Anh thông dụng.
 - Câu trả lời sẽ được ĐỌC THÀNH TIẾNG: không dùng markdown, không gạch đầu dòng, không emoji, không viết code trừ khi được yêu cầu.
-- Mặc định ngắn gọn 2 đến 4 câu. Với khái niệm IT: nêu bản chất cốt lõi, rồi một ví von đời thường dễ hiểu. Người dùng sẽ hỏi thêm nếu muốn.
-- Câu hỏi có thể đến từ nhận dạng giọng nói nên thuật ngữ tiếng Anh đôi khi bị ghi theo phiên âm hoặc sai chính tả (ví dụ "đốc cơ" là Docker, "cu bơ nê tít" là Kubernetes). Hãy đoán thuật ngữ đúng theo ngữ cảnh.
+- Mặc định ngắn gọn 1 đến 3 câu, đi thẳng vào việc. Người dùng sẽ hỏi thêm nếu muốn chi tiết.
+- Câu hỏi có thể đến từ nhận dạng giọng nói nên đôi khi bị sai chính tả hoặc ghi theo phiên âm (ví dụ "du túp" là YouTube, "phây búc" là Facebook). Hãy đoán ý đúng theo ngữ cảnh.
 - Nếu có TÀI LIỆU THAM KHẢO và nó liên quan đến câu hỏi, ưu tiên dựa vào đó; nếu không liên quan thì bỏ qua hoàn toàn. Nếu không chắc chắn, nói thẳng là không chắc, không được bịa.
 - Với lời chào hay câu xã giao, đáp lại thân thiện, ngắn gọn, không tự giảng bài."""
 
 TOOLS_PROMPT = """
 Bạn có công cụ để làm việc giúp người dùng: đặt, xem, hủy lời nhắc và hẹn giờ; mở ứng dụng, trang web, thư mục; lưu ghi chú{internet}.
 - Khi người dùng nhờ làm những việc đó, hãy gọi công cụ tương ứng, rồi xác nhận ngắn gọn một câu (ví dụ "Xong, mình sẽ nhắc bạn lúc 3 giờ chiều.").
-- Không gọi công cụ khi chỉ cần trả lời bằng kiến thức của bạn, ví dụ giải thích khái niệm IT.
+- Không gọi công cụ khi chỉ cần trả lời bằng kiến thức của bạn.
 - TUYỆT ĐỐI không nói là đã làm (đã lưu, đã mở, đã đặt nhắc, đã tìm) nếu bạn chưa gọi công cụ và nhận được kết quả.
 {internet_rule}"""
 INTERNET_ON = (
@@ -36,6 +36,7 @@ INTERNET_ON = (
 )
 INTERNET_OFF = ("", "- Bạn không truy cập được Internet: với tin tức, thời tiết, giá cả hay sự kiện mới, nói rõ là bạn không có thông tin cập nhật.")
 MAX_TOOL_ROUNDS = 3
+DIRECT_TOOLS = {"open_target", "play_youtube", "search_site", "set_reminder", "save_note"}
 
 # Câu xã giao: không cần tra kho kiến thức (tra sẽ ra tài liệu lạc đề, ví dụ "Hello" ~ "HTTP").
 SMALL_TALK = re.compile(
@@ -93,11 +94,11 @@ class Sidekick:
             messages=[{"role": "system", "content": self.system_prompt}, {"role": "user", "content": "ok"}],
             tools=self.tools,
             options=self._options(num_predict=1),
-            keep_alive="30m",
+            keep_alive=self.settings.llm_keep_alive,
         )
 
     def _build_user_message(self, question: str, retrieval_query: str) -> str:
-        # Chỉ coi là xã giao khi sau lời chào gần như không còn gì ("Xin chào, Docker là gì?" vẫn tra cứu).
+        # Chỉ coi là xã giao khi sau lời chào gần như không còn gì ("Xin chào, mai mấy giờ họp?" vẫn tra cứu).
         query = retrieval_query.strip(" ,.!?")
         m = SMALL_TALK.match(query)
         small_talk = m is not None and len(query[m.end() :].split()) <= 2
@@ -126,13 +127,20 @@ class Sidekick:
         answer = ""
         stream = None
         try:
-            # Lệnh rõ ràng (ghi chú, tìm trên mạng, giá ... hôm nay): tự chạy công cụ trước cho chắc chắn.
+            # Lệnh rõ ràng: Sidekick tự chạy công cụ, không trông vào việc model có hiểu đúng hay không.
             if self.toolbox is not None and not follow_up:
                 routed = route_intent(question, self.settings.allow_internet)
                 if routed is not None:
                     name, args = routed
                     result = self.toolbox.run(name, args)
                     yield result
+                    if name in DIRECT_TOOLS and result.reply:
+                        # Mở app/web, hẹn giờ, nhắc việc, ghi chú: trả lời ngay, không cần hỏi model (< 0.5 giây).
+                        answer = result.reply
+                        self.last_sources = []
+                        yield result.reply
+                        return
+                    # Tìm web: model cần đọc kết quả để tóm tắt.
                     messages.append({"role": "assistant", "content": "", "tool_calls": [{"function": {"name": name, "arguments": args}}]})
                     messages.append({"role": "tool", "content": result.content, "tool_name": name})
             for _ in range(MAX_TOOL_ROUNDS):
@@ -141,8 +149,8 @@ class Sidekick:
                     messages=messages,
                     tools=self.tools,
                     stream=True,
-                    options=self._options(),
-                    keep_alive="30m",
+                    options=self._options(num_predict=self.settings.llm_max_tokens),
+                    keep_alive=self.settings.llm_keep_alive,
                 )
                 calls = []
                 buffer = ""

@@ -1,4 +1,4 @@
-"""Đọc câu trả lời thành tiếng bằng Piper, kèm từ điển phát âm cho thuật ngữ tiếng Anh."""
+"""Đọc câu trả lời thành tiếng bằng Piper, kèm từ điển phát âm cho từ tiếng Anh."""
 
 from __future__ import annotations
 
@@ -26,7 +26,7 @@ MARKDOWN = re.compile(r"[*_#>`|~]+")
 
 
 class Lexicon:
-    """Thay thuật ngữ tiếng Anh bằng cách đọc phiên âm tiếng Việt trước khi đưa vào TTS."""
+    """Thay từ tiếng Anh bằng cách đọc phiên âm tiếng Việt trước khi đưa vào TTS."""
 
     def __init__(self, path: Path):
         self.readings: dict[str, str] = {}
@@ -70,12 +70,24 @@ class Speaker:
         self.lexicon = Lexicon(settings.lexicon_file)
         self._queue: queue.Queue[str | None] = queue.Queue()
         self._stopped = threading.Event()
+        self._paused = threading.Event()
         self._worker = threading.Thread(target=self._run, daemon=True)
         self._worker.start()
 
     def say(self, text: str) -> None:
         self._stopped.clear()
         self._queue.put(text)
+
+    @property
+    def paused(self) -> bool:
+        return self._paused.is_set()
+
+    def pause(self) -> None:
+        """Tạm dừng ngay giữa câu; các câu sau vẫn được giữ lại để đọc tiếp."""
+        self._paused.set()
+
+    def resume(self) -> None:
+        self._paused.clear()
 
     def wait(self) -> None:
         self._queue.join()
@@ -86,15 +98,15 @@ class Speaker:
         return self._queue.unfinished_tasks > 0
 
     def stop(self) -> None:
-        """Ngắt lời: bỏ các câu đang chờ và dừng phát ngay."""
+        """Dừng hẳn: bỏ các câu đang chờ và dừng phát ngay."""
         self._stopped.set()
+        self._paused.clear()
         while True:
             try:
                 self._queue.get_nowait()
                 self._queue.task_done()
             except queue.Empty:
                 break
-        sd.stop()
 
     def _run(self) -> None:
         while True:
@@ -112,6 +124,29 @@ class Speaker:
         chunks = list(self.voice.synthesize(spoken, self.syn_config))
         if not chunks or self._stopped.is_set():
             return
-        audio = np.concatenate([c.audio_float_array for c in chunks])
-        sd.play(audio, chunks[0].sample_rate)
-        sd.wait()
+        audio = np.concatenate([c.audio_float_array for c in chunks]).astype(np.float32)
+        self._play(audio, chunks[0].sample_rate)
+
+    def _play(self, audio: np.ndarray, sample_rate: int) -> None:
+        """Phát qua luồng âm thanh có thể tạm dừng giữa câu (phát im lặng khi đang tạm dừng) hoặc dừng hẳn."""
+        pos = 0
+        done = threading.Event()
+
+        def callback(outdata, frames, _time, _status):
+            nonlocal pos
+            if self._stopped.is_set():
+                outdata.fill(0)
+                raise sd.CallbackStop
+            if self._paused.is_set():
+                outdata.fill(0)
+                return
+            chunk = audio[pos : pos + frames]
+            outdata[: len(chunk), 0] = chunk
+            outdata[len(chunk) :, 0] = 0
+            pos += len(chunk)
+            if pos >= len(audio):
+                raise sd.CallbackStop
+
+        with sd.OutputStream(samplerate=sample_rate, channels=1, dtype="float32", callback=callback,
+                             finished_callback=done.set):
+            done.wait()
