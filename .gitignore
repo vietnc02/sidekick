@@ -11,6 +11,11 @@ config.toml
 models/
 data/lancedb/
 data/learned.jsonl
+data/*.log
+data/notes.md
+data/reminders.json
+knowledge/documents/
+data/recordings/
 *.wav
 
 # Editor / OS

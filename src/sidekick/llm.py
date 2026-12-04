@@ -1,4 +1,4 @@
-"""Bộ não gia sư: tra kho kiến thức, gọi LLM qua Ollama, trả về từng câu để đọc ngay."""
+"""Bộ não của Sidekick: tra kho kiến thức, gọi LLM qua Ollama, trả về từng câu để đọc ngay."""
 
 from __future__ import annotations
 
@@ -9,16 +9,33 @@ import ollama
 
 from .config import Settings
 from .rag import KnowledgeBase
+from .tools import Toolbox, ToolResult, now_text, route_intent
 
-SYSTEM_PROMPT = """Bạn là Sidekick, AI agent cá nhân chạy hoàn toàn trên máy tính của người dùng (không cần Internet), chuyên giải thích thuật ngữ, khái niệm và ứng dụng công nghệ thông tin cho người Việt.
-Người dùng nói chuyện với bạn qua micro và có thể điều khiển bằng cử chỉ ngón tay trước webcam: giơ 1 ngón để bạn giải thích đơn giản hơn, 2 ngón để xin ví dụ thực tế, 3 ngón để so sánh với khái niệm liên quan, xòe cả bàn tay để bạn dừng nói, nắm tay để bạn nói lại, giơ ngón cái khi đã hiểu.
+SYSTEM_PROMPT = """Bạn là Sidekick, trợ lý AI cá nhân của người dùng, chạy hoàn toàn trên máy tính của họ (không cần Internet).
+Thế mạnh đặc biệt của bạn là giải thích thuật ngữ, khái niệm và ứng dụng công nghệ thông tin cho người Việt. Nhưng bạn là trợ lý toàn năng: sẵn lòng trò chuyện, trả lời câu hỏi kiến thức chung, khuyên nhủ, lên ý tưởng, viết, dịch, tóm tắt hay tính toán giúp người dùng.
+Người dùng nói chuyện với bạn qua micro hoặc ô chat, và có thể điều khiển bằng cử chỉ ngón tay trước webcam: giơ 1 ngón để bạn giải thích đơn giản hơn, 2 ngón để xin ví dụ thực tế, 3 ngón để so sánh với khái niệm liên quan, xòe cả bàn tay để bạn dừng nói, giơ ngón cái và ngón út để bạn nói lại, giơ ngón cái khi đã hiểu.
 Nếu được hỏi về bản thân, hãy tự giới thiệu ngắn gọn những điều trên.
 Quy tắc:
 - Trả lời bằng tiếng Việt, giữ nguyên thuật ngữ tiếng Anh thông dụng (API, container, database...).
 - Câu trả lời sẽ được ĐỌC THÀNH TIẾNG: không dùng markdown, không gạch đầu dòng, không emoji, không viết code trừ khi được yêu cầu.
-- Mặc định ngắn gọn 2 đến 4 câu: nêu bản chất cốt lõi, rồi một ví von đời thường dễ hiểu. Người dùng sẽ hỏi thêm nếu muốn.
+- Mặc định ngắn gọn 2 đến 4 câu. Với khái niệm IT: nêu bản chất cốt lõi, rồi một ví von đời thường dễ hiểu. Người dùng sẽ hỏi thêm nếu muốn.
+- Câu hỏi có thể đến từ nhận dạng giọng nói nên thuật ngữ tiếng Anh đôi khi bị ghi theo phiên âm hoặc sai chính tả (ví dụ "đốc cơ" là Docker, "cu bơ nê tít" là Kubernetes). Hãy đoán thuật ngữ đúng theo ngữ cảnh.
 - Nếu có TÀI LIỆU THAM KHẢO và nó liên quan đến câu hỏi, ưu tiên dựa vào đó; nếu không liên quan thì bỏ qua hoàn toàn. Nếu không chắc chắn, nói thẳng là không chắc, không được bịa.
-- Với lời chào hay câu xã giao, chỉ đáp lại thân thiện một câu ngắn và mời người dùng hỏi về IT, không tự giảng bài."""
+- Với lời chào hay câu xã giao, đáp lại thân thiện, ngắn gọn, không tự giảng bài."""
+
+TOOLS_PROMPT = """
+Bạn có công cụ để làm việc giúp người dùng: đặt, xem, hủy lời nhắc và hẹn giờ; mở ứng dụng, trang web, thư mục; lưu ghi chú{internet}.
+- Khi người dùng nhờ làm những việc đó, hãy gọi công cụ tương ứng, rồi xác nhận ngắn gọn một câu (ví dụ "Xong, mình sẽ nhắc bạn lúc 3 giờ chiều.").
+- Không gọi công cụ khi chỉ cần trả lời bằng kiến thức của bạn, ví dụ giải thích khái niệm IT.
+- TUYỆT ĐỐI không nói là đã làm (đã lưu, đã mở, đã đặt nhắc, đã tìm) nếu bạn chưa gọi công cụ và nhận được kết quả.
+{internet_rule}"""
+INTERNET_ON = (
+    ", tìm kiếm trên Internet, xem thời tiết",
+    "- Chỉ tìm trên Internet khi cần thông tin mới hoặc thay đổi theo thời gian (tin tức, giá cả, sự kiện, kết quả thi đấu...) "
+    "hoặc khi được yêu cầu. Trả lời từ kết quả tìm kiếm thì tóm tắt ngắn gọn và nói tên trang nguồn.",
+)
+INTERNET_OFF = ("", "- Bạn không truy cập được Internet: với tin tức, thời tiết, giá cả hay sự kiện mới, nói rõ là bạn không có thông tin cập nhật.")
+MAX_TOOL_ROUNDS = 3
 
 # Câu xã giao: không cần tra kho kiến thức (tra sẽ ra tài liệu lạc đề, ví dụ "Hello" ~ "HTTP").
 SMALL_TALK = re.compile(
@@ -44,13 +61,24 @@ def pop_sentences(buffer: str) -> tuple[list[str], str]:
 
 
 class Sidekick:
-    def __init__(self, settings: Settings, kb: KnowledgeBase | None = None):
+    def __init__(self, settings: Settings, kb: KnowledgeBase | None = None, toolbox: Toolbox | None = None):
         self.settings = settings
         self.kb = kb
+        self.toolbox = toolbox
         self.history: list[dict] = []
         self.last_sources: list[str] = []
         self.last_topic: str | None = None  # câu hỏi gốc gần nhất, dùng cho cử chỉ hỏi tiếp
         self.last_answer: str = ""
+        self.system_prompt = SYSTEM_PROMPT
+        if toolbox is not None:
+            internet, rule = INTERNET_ON if settings.allow_internet else INTERNET_OFF
+            self.system_prompt += TOOLS_PROMPT.format(internet=internet, internet_rule=rule)
+        else:
+            self.system_prompt += "\n" + INTERNET_OFF[1]
+
+    @property
+    def tools(self) -> list[dict] | None:
+        return self.toolbox.schemas if self.toolbox else None
 
     def _options(self, **extra) -> dict:
         opts = {"num_ctx": self.settings.llm_num_ctx, "temperature": self.settings.llm_temperature}
@@ -59,10 +87,11 @@ class Sidekick:
         return {**opts, **extra}
 
     def warmup(self) -> None:
-        """Nạp model vào VRAM và cache sẵn system prompt để câu hỏi đầu tiên không phải chờ."""
+        """Nạp model vào VRAM và cache sẵn system prompt + công cụ để câu hỏi đầu tiên không phải chờ."""
         ollama.chat(
             model=self.settings.llm_model,
-            messages=[{"role": "system", "content": SYSTEM_PROMPT}, {"role": "user", "content": "ok"}],
+            messages=[{"role": "system", "content": self.system_prompt}, {"role": "user", "content": "ok"}],
+            tools=self.tools,
             options=self._options(num_predict=1),
             keep_alive="30m",
         )
@@ -74,39 +103,72 @@ class Sidekick:
         small_talk = m is not None and len(query[m.end() :].split()) <= 2
         hits = self.kb.search(retrieval_query) if self.kb and not small_talk else []
         self.last_sources = [f"{h['title']} ({h['source']})" for h in hits]
+        # Thời điểm hiện tại để đặt lời nhắc đúng giờ (để ở tin nhắn người dùng, không phải system prompt,
+        # nhờ vậy phần system prompt + công cụ được Ollama cache lại giữa các câu hỏi).
+        prefix = f"(Bây giờ là {now_text()})\n" if self.toolbox else ""
         if not hits:
-            return question
+            return prefix + question
         context = "\n\n".join(f"[{h['title']}]\n{h['text']}" for h in hits)
-        return f"TÀI LIỆU THAM KHẢO:\n{context}\n\nCÂU HỎI: {question}"
+        return f"{prefix}TÀI LIỆU THAM KHẢO:\n{context}\n\nCÂU HỎI: {question}"
 
-    def ask(self, question: str, follow_up: bool = False) -> Iterator[str]:
-        """Trả về từng câu ngay khi sinh xong. follow_up=True: câu hỏi tiếp về chủ đề trước
-        (từ cử chỉ), nên tra kho kiến thức theo chủ đề đó thay vì theo câu lệnh."""
+    def ask(self, question: str, follow_up: bool = False) -> Iterator[str | ToolResult]:
+        """Trả về từng câu ngay khi sinh xong, xen kẽ ToolResult khi Sidekick dùng công cụ.
+
+        follow_up=True: câu hỏi tiếp về chủ đề trước (từ cử chỉ), nên tra kho kiến thức theo chủ đề đó.
+        """
         if not follow_up or self.last_topic is None:
             self.last_topic = question
         messages = [
-            {"role": "system", "content": SYSTEM_PROMPT},
+            {"role": "system", "content": self.system_prompt},
             *self.history,
             {"role": "user", "content": self._build_user_message(question, self.last_topic)},
         ]
-        stream = ollama.chat(
-            model=self.settings.llm_model,
-            messages=messages,
-            stream=True,
-            options=self._options(),
-            keep_alive="30m",
-        )
         answer = ""
-        buffer = ""
+        stream = None
         try:
-            for part in stream:
-                piece = part.message.content or ""
-                answer += piece
-                buffer += piece
-                sentences, buffer = pop_sentences(buffer)
-                yield from sentences
-            if buffer.strip():
-                yield buffer.strip()
+            # Lệnh rõ ràng (ghi chú, tìm trên mạng, giá ... hôm nay): tự chạy công cụ trước cho chắc chắn.
+            if self.toolbox is not None and not follow_up:
+                routed = route_intent(question, self.settings.allow_internet)
+                if routed is not None:
+                    name, args = routed
+                    result = self.toolbox.run(name, args)
+                    yield result
+                    messages.append({"role": "assistant", "content": "", "tool_calls": [{"function": {"name": name, "arguments": args}}]})
+                    messages.append({"role": "tool", "content": result.content, "tool_name": name})
+            for _ in range(MAX_TOOL_ROUNDS):
+                stream = ollama.chat(
+                    model=self.settings.llm_model,
+                    messages=messages,
+                    tools=self.tools,
+                    stream=True,
+                    options=self._options(),
+                    keep_alive="30m",
+                )
+                calls = []
+                buffer = ""
+                for part in stream:
+                    if part.message.tool_calls:
+                        calls.extend(part.message.tool_calls)
+                    piece = part.message.content or ""
+                    answer += piece
+                    buffer += piece
+                    sentences, buffer = pop_sentences(buffer)
+                    yield from sentences
+                if buffer.strip():
+                    yield buffer.strip()
+                if not calls or self.toolbox is None:
+                    break
+                # Chạy công cụ rồi đưa kết quả lại cho model để nó trả lời tiếp.
+                messages.append({
+                    "role": "assistant",
+                    "content": "",
+                    "tool_calls": [{"function": {"name": c.function.name, "arguments": dict(c.function.arguments)}} for c in calls],
+                })
+                for c in calls:
+                    result = self.toolbox.run(c.function.name, dict(c.function.arguments))
+                    yield result
+                    messages.append({"role": "tool", "content": result.content, "tool_name": c.function.name})
+                answer += " "
         finally:
             # Chạy cả khi bị ngắt giữa chừng: đóng kết nối để Ollama ngừng sinh, lưu phần đã nói.
             close = getattr(stream, "close", None)

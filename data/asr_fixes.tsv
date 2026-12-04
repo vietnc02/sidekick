@@ -1,0 +1,36 @@
+# Sửa lỗi nhận dạng giọng nói: <cách máy nghe nhầm><TAB><thuật ngữ đúng>
+# Không phân biệt hoa/thường, khớp nguyên cụm. Cách đọc trong pronunciation.tsv (từ 2 âm tiết) đã tự được dùng,
+# file này để thêm các biến thể khác mà bạn thấy Sidekick hay nghe nhầm.
+đốc cơ	Docker
+đóc cơ	Docker
+rocker	Docker
+cu bơ nê tít	Kubernetes
+cuber nê tít	Kubernetes
+cuber li tít	Kubernetes
+ku bơ nét tít	Kubernetes
+ca bờ nê tít	Kubernetes
+công te nơ	container
+công tê nơ	container
+ây pi ai	API
+a pi ai	API
+ây pi	API
+đa ta bết	database
+đa ta bêt	database
+đát ta bết	database
+xi ai xi đi	CI/CD
+đép ốp	DevOps
+đép óp	DevOps
+gít hắp	GitHub
+gít hấp	GitHub
+pai thon	Python
+pai thần	Python
+gia va xcríp	JavaScript
+gia va sờ críp	JavaScript
+mai crô xơ vít	microservices
+lốt ba lăn xơ	load balancer
+âu ốt	OAuth
+ét kiu eo	SQL
+xi quồ	SQL
+rê đít	Redis
+en gin ích	Nginx
+ri ác	React

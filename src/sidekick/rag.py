@@ -1,9 +1,11 @@
-"""Kho kiến thức IT: cắt tài liệu Markdown thành đoạn, nhúng bằng bge-m3, lưu trong LanceDB."""
+"""Kho kiến thức: cắt tài liệu (Markdown, TXT, PDF, Word) thành đoạn, nhúng bằng bge-m3, lưu trong LanceDB."""
 
 from __future__ import annotations
 
 import re
+import shutil
 import sys
+import time
 from pathlib import Path
 
 import lancedb
@@ -13,6 +15,51 @@ from .config import Settings, load_settings
 
 TABLE = "chunks"
 MAX_CHUNK_CHARS = 1200
+DOC_CHUNK_CHARS = 800
+DOCUMENT_TYPES = {".pdf", ".docx", ".txt", ".md"}
+
+
+def extract_text(path: Path) -> str:
+    suffix = path.suffix.lower()
+    if suffix == ".pdf":
+        from pypdf import PdfReader
+
+        return "\n\n".join((page.extract_text() or "") for page in PdfReader(path).pages)
+    if suffix == ".docx":
+        import docx
+
+        return "\n\n".join(p.text for p in docx.Document(str(path)).paragraphs)
+    if suffix in {".txt", ".md"}:
+        return path.read_text(encoding="utf-8", errors="replace")
+    raise ValueError(f"Chưa hỗ trợ loại file {suffix} (dùng PDF, Word .docx, TXT, MD)")
+
+
+def chunk_text(text: str, max_chars: int = DOC_CHUNK_CHARS) -> list[str]:
+    """Cắt văn bản dài (PDF hay xuống dòng lung tung) thành các đoạn ~max_chars, ngắt ở cuối câu."""
+    text = re.sub(r"[ \t]+", " ", text)
+    text = re.sub(r"(?<![.!?:\n])\n(?!\n)", " ", text)  # nối dòng bị ngắt giữa câu
+    sentences = re.split(r"(?<=[.!?])\s+|\n{2,}", text)
+    chunks, buf = [], ""
+    for sent in (s.strip() for s in sentences):
+        if not sent:
+            continue
+        if buf and len(buf) + len(sent) > max_chars:
+            chunks.append(buf.strip())
+            buf = ""
+        buf += sent + " "
+    if buf.strip():
+        chunks.append(buf.strip())
+    return chunks
+
+
+def split_document(path: Path, source: str) -> list[dict]:
+    if path.suffix.lower() == ".md":
+        return [{**c, "id": f"{source}#{i}", "source": source} for i, c in enumerate(split_markdown(path, path.parent))]
+    parts = chunk_text(extract_text(path))
+    return [
+        {"id": f"{source}#{i}", "source": source, "title": f"{path.stem} (phần {i + 1})", "text": t}
+        for i, t in enumerate(parts)
+    ]
 
 
 def split_markdown(path: Path, root: Path) -> list[dict]:
@@ -68,13 +115,46 @@ class KnowledgeBase:
         )
         return resp.embeddings
 
-    def build(self, chunks: list[dict], batch: int = 16) -> None:
+    def _embed_rows(self, chunks: list[dict], batch: int = 16) -> list[dict]:
         rows = []
         for i in range(0, len(chunks), batch):
             part = chunks[i : i + batch]
             vectors = self.embed([f"{c['title']}\n{c['text']}" for c in part])
             rows += [{**c, "vector": v} for c, v in zip(part, vectors)]
-        self.db.create_table(TABLE, data=rows, mode="overwrite")
+        return rows
+
+    def build(self, chunks: list[dict]) -> None:
+        self.db.create_table(TABLE, data=self._embed_rows(chunks), mode="overwrite")
+
+    def add_chunks(self, chunks: list[dict]) -> None:
+        """Thêm đoạn mới mà không xây lại cả kho (dùng cho ghi chú và tài liệu thả vào)."""
+        if not chunks:
+            return
+        rows = self._embed_rows(chunks)
+        table = self.table
+        if table is None:
+            self.db.create_table(TABLE, data=rows)
+        else:
+            table.add(rows)
+
+    def ingest_file(self, path: Path) -> tuple[Path, int]:
+        """Chép tài liệu vào knowledge/documents/ rồi đưa vào kho. Trả (đường dẫn đã chép, số đoạn)."""
+        if path.suffix.lower() not in DOCUMENT_TYPES:
+            raise ValueError(f"Chưa hỗ trợ loại file {path.suffix} (dùng PDF, Word .docx, TXT, MD)")
+        dest_dir = self.settings.documents_dir
+        dest_dir.mkdir(parents=True, exist_ok=True)
+        dest = dest_dir / path.name
+        if path.resolve() != dest.resolve():
+            shutil.copy2(path, dest)
+        source = f"tài liệu/{dest.name}"
+        table = self.table
+        if table is not None:  # nạp lại cùng file thì thay phần cũ
+            table.delete(f"source = '{source.replace(chr(39), chr(39) * 2)}'")
+        chunks = split_document(dest, source)
+        if not chunks:
+            raise ValueError("Không đọc được chữ nào trong file (có thể là PDF dạng ảnh scan).")
+        self.add_chunks(chunks)
+        return dest, len(chunks)
 
     def search(self, query: str) -> list[dict]:
         table = self.table
@@ -98,11 +178,26 @@ def ingest_cli() -> None:
     sys.stdout.reconfigure(encoding="utf-8")
     settings = load_settings()
     root = settings.knowledge_dir
-    files = sorted(p for p in root.rglob("*") if p.suffix.lower() in {".md", ".txt"})
-    if not files:
-        print(f"Không có file .md/.txt nào trong {root}")
+    docs = settings.documents_dir
+    files = sorted(p for p in root.rglob("*") if p.suffix.lower() in DOCUMENT_TYPES)
+    chunks: list[dict] = []
+    for f in files:
+        try:
+            if docs in f.parents:
+                chunks += split_document(f, f"tài liệu/{f.name}")
+            elif f.suffix.lower() in {".md", ".txt"}:
+                chunks += split_markdown(f, root)
+        except Exception as e:
+            print(f"  Bỏ qua {f.name}: {e}")
+    if settings.notes_file.exists():  # ghi chú bạn nhờ Sidekick lưu
+        notes = settings.notes_file.read_text(encoding="utf-8")
+        for i, sec in enumerate(re.split(r"^## ", notes, flags=re.MULTILINE)[1:]):
+            title, _, body = sec.partition("\n")
+            chunks.append({"id": f"notes#{i}", "source": "ghi chú", "title": title.strip(), "text": body.strip()})
+    if not chunks:
+        print(f"Không có tài liệu nào trong {root}")
         return
-    chunks = [c for f in files for c in split_markdown(f, root)]
+    t0 = time.perf_counter()
     print(f"Đang nhúng {len(chunks)} đoạn từ {len(files)} file bằng {settings.embed_model}...")
     KnowledgeBase(settings).build(chunks)
-    print(f"Xong. Đã lưu vào {settings.db_dir}")
+    print(f"Xong sau {time.perf_counter() - t0:.0f}s. Đã lưu vào {settings.db_dir}")

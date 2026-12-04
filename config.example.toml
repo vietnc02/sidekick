@@ -8,8 +8,9 @@ models_dir = "models"
 llm_model = "qwen2.5:7b"
 llm_num_ctx = 2048
 
-# Whisper: tiny / base / small / medium / large-v3-turbo. Có GPU NVIDIA dư VRAM thì đặt device = "cuda"
-whisper_model = "small"
+# Nhận dạng giọng nói: "phowhisper-small" (VinAI, tốt nhất cho tiếng Việt, khuyên dùng) hoặc model Whisper gốc
+# "small" / "medium" / "large-v3-turbo". Có GPU NVIDIA dư VRAM thì đặt whisper_device = "cuda"
+whisper_model = "phowhisper-small"
 whisper_device = "cpu"
 
 # Giọng đọc Piper
@@ -18,10 +19,10 @@ tts_length_scale = 1.0
 
 # Micro: bỏ trống để dùng mặc định, hoặc đặt chỉ số lấy từ `uv run sidekick --list-mics`
 # mic_device = 1
-silence_ms = 800
+silence_ms = 1500          # im lặng bao lâu thì coi là nói xong (ms)
 
 # Camera & cử chỉ ngón tay
 gestures_enabled = true
 camera_index = 0
-gesture_hold_ms = 500       # giữ cử chỉ bao lâu mới tính
+gesture_hold_ms = 800       # giữ cử chỉ bao lâu mới tính
 gesture_cooldown_ms = 1500  # chống phát lặp cùng một cử chỉ

@@ -33,8 +33,9 @@ def make_hand(fingers: set[str], thumb: str) -> list:
         ({"index", "middle"}, "in", "example"),
         ({"index", "middle", "ring"}, "in", "compare"),
         ({"index", "middle", "ring", "pinky"}, "out", "stop"),
-        (set(), "in", "repeat"),
+        ({"pinky"}, "out", "repeat"),  # 🤙
         (set(), "up", "understood"),
+        (set(), "in", None),  # nắm tay: tư thế nghỉ tự nhiên, không được tính là cử chỉ
         (set(), "out", None),  # ngón cái chìa ngang, không phải 👍
         ({"index", "pinky"}, "in", None),  # cử chỉ không định nghĩa
         ({"index", "middle", "ring", "pinky"}, "in", None),  # 4 ngón, ngón cái gập
@@ -43,3 +44,16 @@ def make_hand(fingers: set[str], thumb: str) -> list:
 def test_classify(fingers, thumb, expected):
     hand = make_hand(fingers, thumb)
     assert classify(hand, hand) == expected
+
+
+def _shift(hand, dy=0.0, scale=1.0):
+    return [SimpleNamespace(x=0.5 + (p.x - 0.5) * scale, y=0.8 + (p.y - 0.8) * scale + dy, z=0.0) for p in hand]
+
+
+def test_is_deliberate_requires_raised_close_hand():
+    from sidekick.gestures import is_deliberate
+
+    hand = make_hand({"index", "middle"}, "in")
+    assert is_deliberate(hand)  # tay giơ trước mặt, đủ gần
+    assert not is_deliberate(_shift(hand, dy=0.25))  # tay thấp (đang gõ phím / để dưới bàn)
+    assert not is_deliberate(_shift(hand, scale=0.45))  # tay xa camera, quá nhỏ

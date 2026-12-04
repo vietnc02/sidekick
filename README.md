@@ -16,7 +16,7 @@ Giọng nói (hoặc bàn phím) và camera chạy ở các luồng riêng, cùn
 
 | Thành phần | Công nghệ |
 |---|---|
-| Nhận dạng giọng nói | faster-whisper (mồi thuật ngữ IT để nhận đúng từ tiếng Anh) |
+| Nhận dạng giọng nói | [PhoWhisper](https://github.com/VinAIResearch/PhoWhisper) (VinAI) qua faster-whisper, tự sửa thuật ngữ bị phiên âm ("đốc cơ" → Docker) |
 | Phát hiện lời nói | webrtcvad |
 | LLM | Qwen 2.5 qua Ollama |
 | Kho kiến thức | bge-m3 (đa ngôn ngữ) + LanceDB |
@@ -42,15 +42,23 @@ uv run sidekick-ingest               # nạp thư mục knowledge/ vào kho ki�
 
 ## Sử dụng
 
-**Trên Windows, cách nhanh nhất:** bấm đúp `Sidekick.bat` (tự bật Ollama nếu chưa chạy) hoặc `Thu-cu-chi.bat` (chỉ thử cử chỉ).
+### App cửa sổ chat (kiểu Messenger)
 
-Muốn có icon như app (Desktop + Start Menu, ghim được lên taskbar), chạy một lần:
+```bash
+uv run sidekick-app
+```
+
+Cửa sổ chat có bong bóng hội thoại, trạng thái *đang nghe / đang suy nghĩ / đang nói*, nút bật/tắt micro và camera, khung xem camera nhỏ, các nút thay cho cử chỉ (☝️ ✌️ 🤟 🤙, ⏹ Dừng) và nút 👍 "hiểu rồi". Tự bật Ollama nếu chưa chạy. Log ghi ở `data/sidekick.log`.
+
+Trên Windows, chạy một lần để có icon **Sidekick** trên Desktop và Start Menu (ghim được lên taskbar):
 
 ```powershell
 powershell -ExecutionPolicy Bypass -File scripts\create-shortcuts.ps1
 ```
 
-Hoặc dùng dòng lệnh:
+### Dòng lệnh
+
+Bấm đúp `Sidekick.bat` / `Thu-cu-chi.bat`, hoặc:
 
 ```bash
 uv run sidekick                # nói chuyện bằng giọng nói
@@ -66,7 +74,7 @@ Nói **"thoát"** để dừng, **"làm mới"** để xóa lịch sử và đ�
 
 ### Cử chỉ ngón tay
 
-Giơ tay trước webcam và **giữ khoảng nửa giây**:
+Giơ tay **lên ngang mặt, gần camera** và **giữ khoảng 1 giây** (tay đang gõ phím hay để dưới bàn sẽ được bỏ qua):
 
 | Cử chỉ | Tác dụng |
 |---|---|
@@ -74,22 +82,42 @@ Giơ tay trước webcam và **giữ khoảng nửa giây**:
 | ✌️ 2 ngón (trỏ + giữa) | Cho ví dụ thực tế |
 | 🤟 3 ngón (trỏ + giữa + áp út) | So sánh với khái niệm liên quan |
 | 🖐️ Xòe cả bàn tay | Dừng nói ngay |
-| ✊ Nắm tay | Nói lại câu trả lời vừa rồi |
+| 🤙 Ngón cái + ngón út | Nói lại câu trả lời vừa rồi |
 | 👍 Ngón cái chỉ lên | Đã hiểu: lưu khái niệm vào `data/learned.jsonl` |
 
 Cử chỉ hỏi tiếp (☝️ ✌️ 🤟) luôn áp dụng cho **khái niệm bạn hỏi gần nhất**. Nếu nhận sai, chạy `uv run sidekick-gestures` để xem trực tiếp và chỉnh ngưỡng trong `src/sidekick/gestures.py`.
 
+## Trợ lý cá nhân: nhờ Sidekick làm việc
+
+Ngoài giải thích IT, cứ nói tự nhiên hoặc nhắn tin:
+
+| Ví dụ | Sidekick làm gì |
+|---|---|
+| "Nhắc mình họp lúc 3 giờ chiều", "hẹn giờ 25 phút" | ⏰ Đặt lời nhắc (lưu ở `data/reminders.json`, còn nguyên khi tắt mở lại). Tới giờ: kêu "ting", hiện thẻ nhắc và đọc to |
+| "Mình đang có lời nhắc nào?", "hủy nhắc họp" | Xem / hủy lời nhắc |
+| "Mở VS Code", "mở Zalo", "mở máy tính" | 🚀 Mở ứng dụng có trong Start Menu |
+| "Mở YouTube", "mở github.com" | 🌐 Mở trang web |
+| "Mở thư mục Downloads" | 📂 Mở thư mục |
+| "Tìm giúp mình giá vàng hôm nay", "tin tức công nghệ mới nhất" | 🔎 Tìm trên web (DuckDuckGo) và tóm tắt, kèm nguồn |
+| "Thời tiết Hà Nội thế nào?" | 🌤️ Thời tiết hiện tại và trong ngày (wttr.in) |
+| "Ghi chú giúp mình: mật khẩu wifi phòng họp là ..." | 📝 Lưu vào `data/notes.md`, sau này hỏi lại được |
+| Bấm 📎 chọn file PDF / Word / TXT | 📚 Đọc tài liệu vào kho kiến thức để hỏi đáp về nội dung |
+
+Tìm web và thời tiết là hai việc duy nhất gửi dữ liệu (câu tìm kiếm, tên địa điểm) ra Internet; tắt bằng `allow_internet = false` trong `config.toml`. Sidekick chỉ mở shortcut/ứng dụng có sẵn và URL http(s), không chạy lệnh tùy ý hay xóa/sửa file.
+
 ## Tùy biến
 
 - **Thêm kiến thức:** thả file `.md`/`.txt` vào `knowledge/` (mỗi mục `## Tiêu đề` thành một đoạn), rồi chạy lại `uv run sidekick-ingest`.
+- **Sửa thuật ngữ bị nghe nhầm:** thêm dòng vào `data/asr_fixes.tsv` (`cách máy nghe nhầm<TAB>thuật ngữ đúng`).
 - **Sửa cách đọc thuật ngữ:** thêm dòng vào `data/pronunciation.tsv` (`thuật ngữ<TAB>cách đọc`). Từ viết tắt viết hoa như `API` được tự đánh vần.
 
 ## Lộ trình
 
 - [x] Vòng lặp giọng nói: nghe → hiểu → trả lời → đọc
 - [x] RAG trên kho kiến thức IT
-- [x] Cử chỉ ngón tay: ☝️ đơn giản hơn · ✌️ ví dụ · 🤟 so sánh · 🖐️ dừng · 👍 hiểu rồi · ✊ nói lại
+- [x] Cử chỉ ngón tay: ☝️ đơn giản hơn · ✌️ ví dụ · 🤟 so sánh · 🖐️ dừng · 👍 hiểu rồi · 🤙 nói lại
 - [x] Ngắt lời bằng cử chỉ khi đang nói
+- [x] Trợ lý cá nhân: nhắc việc, mở app/web, tìm web, thời tiết, ghi chú, hỏi đáp tài liệu
 - [ ] Ôn tập ngắt quãng các khái niệm đã học
 - [ ] Ngắt lời bằng giọng nói
 

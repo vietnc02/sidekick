@@ -54,8 +54,20 @@ GESTURES = {
     "compare": Gesture("compare", "🤟", "So sánh với khái niệm liên quan"),
     "stop": Gesture("stop", "🖐️", "Dừng"),
     "understood": Gesture("understood", "👍", "Hiểu rồi"),
-    "repeat": Gesture("repeat", "✊", "Nói lại"),
+    # Không dùng nắm tay ✊: đó là tư thế tay nghỉ tự nhiên nhất, bị nhận nhầm liên tục.
+    "repeat": Gesture("repeat", "🤙", "Nói lại"),
 }
+
+# Chỉ nhận cử chỉ khi tay được GIƠ LÊN chủ động trước camera (không phải tay đang gõ phím, chống cằm...):
+MIN_PALM = 0.12  # cổ tay -> gốc ngón giữa phải dài >= 12% chiều cao khung hình (tay đủ gần camera)
+MAX_TOP = 0.6  # điểm cao nhất của bàn tay phải nằm trong 60% phía trên khung hình
+
+
+def is_deliberate(image_lm) -> bool:
+    a, b = image_lm[WRIST], image_lm[MIDDLE_MCP]
+    palm = math.hypot((a.x - b.x) * 4 / 3, a.y - b.y)
+    top = min(p.y for p in image_lm)
+    return palm >= MIN_PALM and top <= MAX_TOP
 
 
 def _dist(a, b) -> float:
@@ -93,7 +105,9 @@ def classify(image_lm, world_lm) -> str | None:
             if image_lm[INDEX_MCP].y - image_lm[THUMB_TIP].y > palm * 0.6:
                 return "understood"
             return None
-        return "repeat"
+        return None  # nắm tay: bỏ qua
+    if fingers == [False, False, False, True] and f["thumb"]:
+        return "repeat"  # 🤙 ngón cái + ngón út
     if fingers == [True, False, False, False]:
         return "simpler"
     if fingers == [True, True, False, False]:
@@ -113,6 +127,8 @@ class GestureWatcher:
         settings: Settings,
         on_gesture: Callable[[Gesture], None],
         show_window: bool = False,
+        on_frame: Callable | None = None,
+        on_error: Callable[[str], None] | None = None,
     ):
         model = settings.mediapipe_dir / "hand_landmarker.task"
         if not model.exists():
@@ -123,6 +139,9 @@ class GestureWatcher:
         self.cooldown_s = settings.gesture_cooldown_ms / 1000
         self.on_gesture = on_gesture
         self.show_window = show_window
+        # on_frame(frame_bgr_đã_vẽ_khung_xương, tên_cử_chỉ_đang_giữ, tiến_độ_0_1): cho giao diện xem trước
+        self.on_frame = on_frame
+        self.on_error = on_error
         self._stop = threading.Event()
         self._thread = threading.Thread(target=self._run, daemon=True)
         self.error: Exception | None = None
@@ -139,7 +158,14 @@ class GestureWatcher:
             self._loop()
         except Exception as e:  # báo lỗi cho luồng chính thay vì chết im lặng
             self.error = e
-            print(f"\n[camera] Lỗi: {e}")
+            if self.on_error:
+                self.on_error(str(e))
+            else:
+                print(f"\n[camera] Lỗi: {e}")
+
+    @property
+    def running(self) -> bool:
+        return self._thread.is_alive()
 
     def _loop(self) -> None:
         cap = self._open_camera()
@@ -164,8 +190,10 @@ class GestureWatcher:
         fired_current = False
 
         last_ts = -1
+        frame_no = 0
         with vision.HandLandmarker.create_from_options(options) as landmarker:
             while not self._stop.is_set():
+                frame_no += 1
                 ok, frame = cap.read()
                 if not ok:
                     time.sleep(0.05)
@@ -178,7 +206,9 @@ class GestureWatcher:
 
                 name = None
                 if result.hand_landmarks:
-                    name = classify(result.hand_landmarks[0], result.hand_world_landmarks[0])
+                    hand = result.hand_landmarks[0]
+                    if is_deliberate(hand):
+                        name = classify(hand, result.hand_world_landmarks[0])
 
                 now = time.monotonic()
                 if name != candidate:
@@ -192,6 +222,12 @@ class GestureWatcher:
                     fired_current = True  # phải đổi/hạ tay rồi giơ lại mới phát tiếp
                     last_fired[name] = now
                     self.on_gesture(GESTURES[name])
+
+                if self.on_frame and frame_no % 3 == 0:  # ~5 khung/giây là đủ để xem trước
+                    preview = frame.copy()
+                    self._draw(preview, result, None, 0, label=False)
+                    progress = min((now - since) / self.hold_s, 1.0) if candidate else 0.0
+                    self.on_frame(preview, candidate, progress)
 
                 if self.show_window:
                     self._draw(frame, result, candidate, now - since)
@@ -219,7 +255,7 @@ class GestureWatcher:
                 continue
         return None
 
-    def _draw(self, frame, result, candidate: str | None, held: float) -> None:
+    def _draw(self, frame, result, candidate: str | None, held: float, label: bool = True) -> None:
         h, w = frame.shape[:2]
         if result.hand_landmarks:
             pts = [(int(p.x * w), int(p.y * h)) for p in result.hand_landmarks[0]]
@@ -227,6 +263,8 @@ class GestureWatcher:
                 cv2.line(frame, pts[a], pts[b], (0, 200, 0), 2)
             for p in pts:
                 cv2.circle(frame, p, 4, (0, 0, 255), -1)
+        if not label:
+            return
         # OpenCV không vẽ được tiếng Việt có dấu/emoji, nên hiển thị tên tiếng Anh.
         text = f"{candidate} {min(held / self.hold_s, 1):.0%}" if candidate else "no gesture"
         cv2.putText(frame, text, (10, 30), cv2.FONT_HERSHEY_SIMPLEX, 0.9, (255, 255, 255), 3)

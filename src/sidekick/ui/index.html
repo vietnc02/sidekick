@@ -1,0 +1,397 @@
+<!doctype html>
+<html lang="vi">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Sidekick</title>
+<style>
+  :root {
+    --bg: #ffffff;
+    --panel: #ffffff;
+    --text: #050505;
+    --muted: #65676b;
+    --bubble-bot: #f0f0f0;
+    --border: #e4e6eb;
+    --chip: #f0f2f5;
+    --chip-hover: #e4e6eb;
+    --accent: #0a7cff;
+    --accent-2: #a033ff;
+    --online: #31a24c;
+    --danger: #e41e3f;
+    --shadow: 0 2px 12px rgba(0, 0, 0, .12);
+    --user-grad: linear-gradient(135deg, #a033ff 0%, #6a5cff 45%, #0a7cff 100%);
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --bg: #18191a; --panel: #242526; --text: #e4e6eb; --muted: #b0b3b8;
+      --bubble-bot: #303030; --border: #3a3b3c; --chip: #3a3b3c; --chip-hover: #4e4f50;
+      --shadow: 0 2px 12px rgba(0, 0, 0, .5);
+    }
+  }
+  * { box-sizing: border-box; }
+  html, body { height: 100%; margin: 0; }
+  body {
+    background: var(--bg); color: var(--text);
+    font: 15px/1.35 "Segoe UI", system-ui, -apple-system, Helvetica, Arial, sans-serif;
+    display: flex; flex-direction: column; overflow: hidden; user-select: none;
+  }
+
+  /* ---------- Header ---------- */
+  header {
+    display: flex; align-items: center; gap: 10px; padding: 10px 12px;
+    background: var(--panel); border-bottom: 1px solid var(--border); flex: none;
+    box-shadow: 0 1px 2px rgba(0,0,0,.06); z-index: 2;
+  }
+  .avatar { position: relative; width: 40px; height: 40px; flex: none; }
+  .avatar img { width: 100%; height: 100%; border-radius: 50%; display: block; }
+  .avatar .dot {
+    position: absolute; right: 0; bottom: 0; width: 12px; height: 12px; border-radius: 50%;
+    background: var(--online); border: 2px solid var(--panel);
+  }
+  .avatar.offline .dot { background: #bcc0c4; }
+  .who { flex: 1; min-width: 0; }
+  .who .name { font-weight: 600; font-size: 16px; }
+  .who .status { font-size: 12.5px; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .who .status.live { color: var(--accent); }
+  .icon-btn {
+    width: 36px; height: 36px; border-radius: 50%; border: 0; background: transparent; color: var(--accent);
+    display: grid; place-items: center; cursor: pointer; flex: none; padding: 0;
+  }
+  .icon-btn:hover { background: var(--chip); }
+  .icon-btn svg { width: 22px; height: 22px; }
+  .icon-btn.off { color: var(--muted); }
+  .icon-btn:disabled { opacity: .4; cursor: default; }
+
+  /* ---------- Chat ---------- */
+  main { flex: 1; overflow-y: auto; padding: 8px 12px 4px; position: relative; scroll-behavior: smooth; }
+  main::-webkit-scrollbar { width: 8px; }
+  main::-webkit-scrollbar-thumb { background: var(--border); border-radius: 4px; }
+
+  .intro { text-align: center; padding: 22px 8px 14px; }
+  .intro img { width: 76px; height: 76px; border-radius: 50%; }
+  .intro h1 { font-size: 19px; margin: 8px 0 2px; }
+  .intro p { margin: 0; color: var(--muted); font-size: 13px; }
+  .intro .gestures { display: flex; flex-wrap: wrap; justify-content: center; gap: 6px; margin-top: 12px; }
+  .intro .gestures span { background: var(--chip); border-radius: 12px; padding: 3px 9px; font-size: 12.5px; color: var(--muted); }
+
+  .time { text-align: center; color: var(--muted); font-size: 11.5px; margin: 14px 0 6px; }
+  .system { text-align: center; color: var(--muted); font-size: 12.5px; margin: 8px 16px; }
+  .system.error { color: var(--danger); }
+
+  .row { display: flex; align-items: flex-end; gap: 7px; margin: 2px 0; }
+  .row.user { justify-content: flex-end; }
+  .row .mini { width: 28px; height: 28px; border-radius: 50%; flex: none; }
+  .row.bot.grouped .mini { visibility: hidden; }
+  .col { display: flex; flex-direction: column; max-width: 76%; }
+  .row.user .col { align-items: flex-end; }
+  .bubble {
+    padding: 8px 12px; border-radius: 18px; white-space: pre-wrap; word-wrap: break-word;
+    user-select: text; animation: pop .16s ease-out;
+  }
+  @keyframes pop { from { transform: scale(.96); opacity: 0; } to { transform: none; opacity: 1; } }
+  .row.bot .bubble { background: var(--bubble-bot); }
+  .row.bot.grouped .bubble { border-top-left-radius: 6px; }
+  .row.bot.has-next .bubble { border-bottom-left-radius: 6px; }
+  .row.user .bubble { background: var(--user-grad); background-attachment: fixed; color: #fff; }
+  .row.user.grouped .bubble { border-top-right-radius: 6px; }
+  .row.user.has-next .bubble { border-bottom-right-radius: 6px; }
+  .meta { font-size: 11.5px; color: var(--muted); margin: 3px 6px 0; }
+  .meta.stopped { font-style: italic; }
+  .sources { display: flex; flex-wrap: wrap; gap: 4px; margin: 4px 2px 0; }
+  .sources span { font-size: 11.5px; color: var(--muted); background: var(--chip); border-radius: 10px; padding: 2px 8px; }
+
+  .typing { display: inline-flex; gap: 4px; padding: 12px 14px; }
+  .typing i { width: 7px; height: 7px; border-radius: 50%; background: var(--muted); opacity: .5; animation: blink 1.2s infinite; }
+  .typing i:nth-child(2) { animation-delay: .2s; }
+  .typing i:nth-child(3) { animation-delay: .4s; }
+  @keyframes blink { 0%, 60%, 100% { transform: translateY(0); opacity: .4; } 30% { transform: translateY(-4px); opacity: 1; } }
+
+  .gesture-pill { display: flex; justify-content: center; margin: 10px 0 6px; }
+  .gesture-pill span {
+    background: var(--chip); color: var(--text); border-radius: 14px; padding: 4px 12px; font-size: 13px;
+    animation: pop .2s ease-out;
+  }
+  .action-pill { display: flex; justify-content: center; margin: 6px 24px; }
+  .action-pill span {
+    border: 1px solid var(--border); color: var(--muted); border-radius: 14px; padding: 4px 12px; font-size: 12.5px;
+    text-align: center; animation: pop .2s ease-out;
+  }
+  .reminder-card {
+    margin: 12px 30px; padding: 10px 14px; border-radius: 14px; text-align: center; color: #fff;
+    background: linear-gradient(135deg, #ff8a00, #e52e71); box-shadow: var(--shadow); animation: ring .6s ease-in-out 2;
+  }
+  .reminder-card b { display: block; font-size: 12px; opacity: .9; font-weight: 600; letter-spacing: .3px; }
+  @keyframes ring { 0%, 100% { transform: rotate(0); } 25% { transform: rotate(-2deg); } 75% { transform: rotate(2deg); } }
+
+  /* ---------- Camera ---------- */
+  .cam {
+    position: absolute; top: 66px; right: 12px; width: 176px; border-radius: 14px; overflow: hidden;
+    background: #000; box-shadow: var(--shadow); z-index: 3; cursor: pointer; transition: width .2s;
+  }
+  .cam.small { width: 92px; }
+  .cam img { display: block; width: 100%; aspect-ratio: 4 / 3; object-fit: cover; }
+  .cam .label {
+    position: absolute; left: 6px; right: 6px; bottom: 6px; background: rgba(0,0,0,.55); color: #fff;
+    font-size: 12px; border-radius: 9px; padding: 3px 7px; overflow: hidden; white-space: nowrap;
+  }
+  .cam.small .label { display: none; }
+  .cam .bar { position: absolute; left: 0; bottom: 0; height: 3px; background: #31a24c; width: 0; }
+  .cam .wait { color: #aaa; font-size: 12px; text-align: center; padding: 48px 6px; }
+  .hidden { display: none !important; }
+
+  /* ---------- Quick actions ---------- */
+  .chips { display: flex; gap: 6px; padding: 6px 12px 2px; overflow-x: auto; flex: none; scrollbar-width: none; }
+  .chips::-webkit-scrollbar { display: none; }
+  .chip {
+    border: 1px solid var(--border); background: var(--panel); color: var(--text); border-radius: 16px;
+    padding: 5px 11px; font: inherit; font-size: 13px; white-space: nowrap; cursor: pointer;
+  }
+  .chip:hover { background: var(--chip-hover); }
+  .chip.stop { color: var(--danger); border-color: var(--danger); }
+
+  /* ---------- Footer ---------- */
+  footer { display: flex; align-items: center; gap: 4px; padding: 8px 10px 10px; background: var(--panel); flex: none; }
+  .mic-btn.listening { color: #fff; background: var(--danger); animation: pulse 1.4s infinite; }
+  @keyframes pulse { 0% { box-shadow: 0 0 0 0 rgba(228,30,63,.5); } 70% { box-shadow: 0 0 0 9px rgba(228,30,63,0); } 100% { box-shadow: none; } }
+  .input {
+    flex: 1; display: flex; align-items: center; background: var(--chip); border-radius: 20px; padding: 0 12px; min-width: 0;
+  }
+  .input input {
+    flex: 1; border: 0; outline: 0; background: transparent; color: var(--text); font: inherit; padding: 9px 0; min-width: 0;
+  }
+  .input input::placeholder { color: var(--muted); }
+  .like { font-size: 22px; }
+</style>
+</head>
+<body>
+<header>
+  <div class="avatar offline" id="avatar"><img src="{{ICON}}" alt=""><span class="dot"></span></div>
+  <div class="who">
+    <div class="name">Sidekick</div>
+    <div class="status" id="status">Đang khởi động...</div>
+  </div>
+  <button class="icon-btn" id="btnReset" title="Chủ đề mới" disabled>
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 12a9 9 0 1 0 3-6.7"/><path d="M3 4v5h5"/></svg>
+  </button>
+</header>
+
+<main id="chat">
+  <div class="intro">
+    <img src="{{ICON}}" alt="">
+    <h1>Sidekick</h1>
+    <p>Trợ lý AI cá nhân · giỏi nhất về IT · chạy ngay trên máy bạn</p>
+    <div class="gestures">
+      <span>⏰ nhắc việc</span><span>🚀 mở app, web</span><span>🔎 tìm trên mạng</span>
+      <span>🌤️ thời tiết</span><span>📝 ghi chú</span><span>📎 hỏi về tài liệu</span>
+    </div>
+    <div class="gestures">
+      <span>☝️ đơn giản hơn</span><span>✌️ ví dụ</span><span>🤟 so sánh</span>
+      <span>🖐️ dừng</span><span>🤙 nói lại</span><span>👍 hiểu rồi</span>
+    </div>
+  </div>
+</main>
+
+<div class="cam hidden" id="cam" title="Bấm để thu nhỏ / phóng to">
+  <img id="camImg" class="hidden" alt="">
+  <div class="wait" id="camWait">Đang mở camera...</div>
+  <div class="label" id="camLabel">Giơ tay trước camera</div>
+  <div class="bar" id="camBar"></div>
+</div>
+
+<div class="chips hidden" id="chips">
+  <button class="chip stop hidden" id="chipStop">⏹ Dừng</button>
+  <button class="chip" data-g="simpler">☝️ Đơn giản hơn</button>
+  <button class="chip" data-g="example">✌️ Ví dụ</button>
+  <button class="chip" data-g="compare">🤟 So sánh</button>
+  <button class="chip" data-g="repeat">🤙 Nói lại</button>
+</div>
+
+<footer>
+  <button class="icon-btn mic-btn" id="btnMic" title="Bật/tắt micro" disabled>
+    <svg viewBox="0 0 24 24" fill="currentColor"><path d="M12 14a3 3 0 0 0 3-3V5a3 3 0 0 0-6 0v6a3 3 0 0 0 3 3zm5-3a5 5 0 0 1-10 0H5a7 7 0 0 0 6 6.92V21h2v-3.08A7 7 0 0 0 19 11h-2z"/></svg>
+  </button>
+  <button class="icon-btn" id="btnCam" title="Bật/tắt camera (cử chỉ)" disabled>
+    <svg viewBox="0 0 24 24" fill="currentColor"><path d="M17 10.5V7a1 1 0 0 0-1-1H4a1 1 0 0 0-1 1v10a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1v-3.5l4 4v-11l-4 4z"/></svg>
+  </button>
+  <button class="icon-btn" id="btnAttach" title="Đưa tài liệu (PDF, Word, TXT) vào để hỏi đáp" disabled>
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M21.4 11.1 12.2 20.3a6 6 0 0 1-8.5-8.5l9.2-9.2a4 4 0 0 1 5.7 5.7l-9.2 9.2a2 2 0 0 1-2.8-2.8l8.5-8.5"/></svg>
+  </button>
+  <div class="input"><input id="msg" placeholder="Aa" autocomplete="off" disabled></div>
+  <button class="icon-btn" id="btnSend" title="Gửi">
+    <span class="like" id="likeIcon">👍</span>
+    <svg id="sendIcon" class="hidden" viewBox="0 0 24 24" fill="currentColor"><path d="M2.5 20.5 22 12 2.5 3.5 2.5 10l13 2-13 2z"/></svg>
+  </button>
+</footer>
+
+<script>
+const $ = (id) => document.getElementById(id);
+const chat = $("chat");
+const GESTURE_LABELS = {
+  simpler: "☝️ Đơn giản hơn", example: "✌️ Ví dụ", compare: "🤟 So sánh",
+  stop: "🖐️ Dừng", repeat: "🤙 Nói lại", understood: "👍 Hiểu rồi",
+};
+const ICON = "{{ICON}}";
+let api = null, ready = false, micOn = false, camOn = false, botBubble = null, lastTime = 0, lastRow = null;
+
+function call(name, ...args) { if (api && api[name]) api[name](...args); }
+
+function nearBottom() { return chat.scrollHeight - chat.scrollTop - chat.clientHeight < 120; }
+function scroll(force) { if (force || nearBottom()) chat.scrollTop = chat.scrollHeight; }
+
+function maybeTime() {
+  const now = Date.now();
+  if (now - lastTime > 5 * 60 * 1000) {
+    const d = new Date();
+    const el = document.createElement("div");
+    el.className = "time";
+    el.textContent = d.toLocaleTimeString("vi-VN", { hour: "2-digit", minute: "2-digit" });
+    chat.appendChild(el);
+    lastRow = null;
+  }
+  lastTime = now;
+}
+
+function addRow(who) {
+  maybeTime();
+  const row = document.createElement("div");
+  row.className = "row " + who;
+  if (lastRow && lastRow.classList.contains(who)) { row.classList.add("grouped"); lastRow.classList.add("has-next"); }
+  if (who === "bot") {
+    const img = document.createElement("img"); img.className = "mini"; img.src = ICON; row.appendChild(img);
+  }
+  const col = document.createElement("div"); col.className = "col"; row.appendChild(col);
+  chat.appendChild(row);
+  lastRow = row;
+  return col;
+}
+
+function bubble(col, text) {
+  const b = document.createElement("div"); b.className = "bubble"; b.textContent = text; col.appendChild(b); return b;
+}
+
+function systemLine(text, cls) {
+  const el = document.createElement("div"); el.className = "system " + (cls || ""); el.textContent = text;
+  chat.appendChild(el); lastRow = null; scroll(true);
+}
+
+const STATUS = {
+  loading: (d) => "Đang khởi động... " + (d || ""),
+  idle: () => micOn ? "Đang hoạt động · nói hoặc nhắn để hỏi" : "Đang hoạt động · nhắn để hỏi",
+  listening: (d) => "🎤 " + (d || "Đang nghe..."),
+  thinking: (d) => d || "Đang suy nghĩ...",
+  speaking: () => "🔊 Đang nói...",
+};
+
+window.ui = {
+  status(state, detail) {
+    $("status").textContent = (STATUS[state] || (() => state))(detail);
+    $("status").classList.toggle("live", ["listening", "thinking", "speaking"].includes(state));
+    $("btnMic").classList.toggle("listening", state === "listening");
+    $("chipStop").classList.toggle("hidden", !["thinking", "speaking"].includes(state));
+    if (state !== "loading" && !ready) {
+      ready = true;
+      $("avatar").classList.remove("offline");
+      for (const id of ["msg", "btnMic", "btnCam", "btnReset", "btnAttach"]) $(id).disabled = false;
+      $("msg").focus();
+    }
+  },
+  user(text, voice, stt) {
+    const col = addRow("user");
+    bubble(col, text);
+    if (voice) { const m = document.createElement("div"); m.className = "meta"; m.textContent = "🎤 qua giọng nói"; col.appendChild(m); }
+    scroll(true);
+  },
+  botStart() {
+    const col = addRow("bot");
+    botBubble = document.createElement("div");
+    botBubble.className = "bubble typing";
+    botBubble.innerHTML = "<i></i><i></i><i></i>";
+    col.appendChild(botBubble);
+    scroll(true);
+  },
+  botSentence(text) {
+    if (!botBubble) this.botStart();
+    if (botBubble.classList.contains("typing")) { botBubble.className = "bubble"; botBubble.textContent = text; }
+    else botBubble.textContent += " " + text;
+    scroll();
+  },
+  botEnd(sources, first, cancelled) {
+    if (!botBubble) return;
+    const col = botBubble.parentElement;
+    if (botBubble.classList.contains("typing")) botBubble.remove();
+    if (sources && sources.length) {
+      const s = document.createElement("div"); s.className = "sources";
+      for (const src of sources) { const t = document.createElement("span"); t.textContent = "📚 " + src.replace(/ \(.*\)$/, ""); s.appendChild(t); }
+      col.appendChild(s);
+    }
+    if (cancelled) { const m = document.createElement("div"); m.className = "meta stopped"; m.textContent = "đã dừng"; col.appendChild(m); }
+    if (!col.querySelector(".bubble") && !cancelled) col.parentElement.remove();
+    botBubble = null;
+    $("chips").classList.remove("hidden");
+    scroll();
+  },
+  botLine(text) { bubble(addRow("bot"), text); scroll(true); },
+  gesture(icon, label) {
+    const el = document.createElement("div"); el.className = "gesture-pill";
+    const s = document.createElement("span"); s.textContent = icon + "  " + label; el.appendChild(s);
+    chat.appendChild(el); lastRow = null; scroll(true);
+  },
+  action(icon, text) {
+    const el = document.createElement("div"); el.className = "action-pill";
+    const s = document.createElement("span"); s.textContent = icon + " " + text; el.appendChild(s);
+    // Đặt trước bong bóng đang trả lời (nếu có) để thứ tự đọc tự nhiên: hành động -> lời xác nhận.
+    const row = botBubble && botBubble.closest(".row");
+    if (row && botBubble.classList.contains("typing")) chat.insertBefore(el, row); else chat.appendChild(el);
+    lastRow = null; scroll(true);
+  },
+  reminder(text) {
+    const el = document.createElement("div"); el.className = "reminder-card";
+    const b = document.createElement("b"); b.textContent = "⏰ ĐẾN GIỜ NHẮC"; el.appendChild(b);
+    el.appendChild(document.createTextNode(text));
+    chat.appendChild(el); lastRow = null; scroll(true);
+  },
+  info(text) { systemLine(text); },
+  error(text) { systemLine("⚠️ " + text, "error"); },
+  frame(dataUrl, candidate, progress) {
+    $("camWait").classList.add("hidden");
+    const img = $("camImg"); img.classList.remove("hidden"); img.src = dataUrl;
+    $("camLabel").textContent = candidate ? GESTURE_LABELS[candidate] : "Giơ tay trước camera";
+    $("camBar").style.width = Math.round((progress || 0) * 100) + "%";
+  },
+  mic(on) { micOn = on; $("btnMic").classList.toggle("off", !on); $("btnMic").title = on ? "Tắt micro" : "Bật micro"; },
+  camera(on) {
+    camOn = on; $("btnCam").classList.toggle("off", !on); $("btnCam").title = on ? "Tắt camera" : "Bật camera";
+    $("cam").classList.toggle("hidden", !on);
+    if (on) { $("camImg").classList.add("hidden"); $("camWait").classList.remove("hidden"); }
+  },
+};
+
+// ---------- sự kiện người dùng ----------
+const input = $("msg");
+function updateSendIcon() {
+  const has = input.value.trim().length > 0;
+  $("sendIcon").classList.toggle("hidden", !has);
+  $("likeIcon").classList.toggle("hidden", has);
+  $("btnSend").title = has ? "Gửi" : "Hiểu rồi (👍)";
+}
+input.addEventListener("input", updateSendIcon);
+input.addEventListener("keydown", (e) => { if (e.key === "Enter") send(); });
+function send() {
+  if (!ready) return;
+  const text = input.value.trim();
+  if (text) { call("send", text); input.value = ""; updateSendIcon(); }
+  else call("gesture", "understood");
+}
+$("btnSend").onclick = send;
+$("btnMic").onclick = () => call("set_mic", !micOn);
+$("btnCam").onclick = () => call("set_camera", !camOn);
+$("btnReset").onclick = () => call("reset");
+$("btnAttach").onclick = () => call("attach");
+$("chipStop").onclick = () => call("stop");
+$("cam").onclick = () => $("cam").classList.toggle("small");
+for (const c of document.querySelectorAll(".chip[data-g]")) c.onclick = () => call("gesture", c.dataset.g);
+
+window.addEventListener("pywebviewready", () => { api = window.pywebview.api; call("ready"); });
+</script>
+</body>
+</html>

@@ -34,9 +34,13 @@ class Settings:
     rag_relative_margin: float = 0.1  # bỏ đoạn kém đoạn tốt nhất quá mức này
 
     # Nhận dạng giọng nói (faster-whisper)
-    whisper_model: str = "small"
-    whisper_device: str = "cpu"
-    whisper_compute_type: str = "int8"
+    # Đo trên giọng thật của người dùng (micro webcam rất nhỏ): large-v3-turbo nghe đúng hoàn toàn,
+    # PhoWhisper-small / Whisper small nghe sai thuật ngữ ("nốt cơ", "động cơ" thay vì Docker).
+    # Trên GPU (GTX 1660 Ti, int8_float16, ~0.5GB VRAM) mất ~1.1s/câu; trên CPU ~8s.
+    # Máy yếu không có GPU có thể dùng "phowhisper-small" (nhanh trên CPU, kém hơn với thuật ngữ tiếng Anh).
+    whisper_model: str = "large-v3-turbo"
+    whisper_device: str = "auto"  # "auto" = GPU nếu có, không thì CPU; hoặc "cuda" / "cpu"
+    whisper_compute_type: str = "auto"  # auto = int8_float16 trên GPU, int8 trên CPU
     whisper_language: str = "vi"
 
     # Tổng hợp giọng nói (Piper)
@@ -46,16 +50,25 @@ class Settings:
     # Micro
     mic_device: int | None = None  # None = thiết bị mặc định
     vad_aggressiveness: int = 2  # 0..3
-    silence_ms: int = 800  # im lặng bao lâu thì coi là nói xong
+    # Im lặng bao lâu thì coi là nói xong. Đo trên giọng người dùng: ngập ngừng giữa câu dài tới ~1 giây.
+    silence_ms: int = 1500
+    continue_window_s: float = 2.5  # câu dừng ở từ nối ("và", "rồi"...) thì chờ nói tiếp tối đa chừng này giây
+    mic_gain: float = 1.0  # khuếch đại micro bằng phần mềm (micro thu nhỏ thì tăng lên, vd 8)
 
     # Camera & cử chỉ
     gestures_enabled: bool = True
     camera_index: int = 0
-    gesture_hold_ms: int = 500  # giữ cử chỉ bao lâu mới tính
+    gesture_hold_ms: int = 800  # giữ cử chỉ bao lâu mới tính
     gesture_cooldown_ms: int = 1500  # tránh phát lặp cùng một cử chỉ
 
     # Lịch sử học: các khái niệm bạn đã giơ 👍 "hiểu rồi"
     learned_file: Path = PROJECT_ROOT / "data" / "learned.jsonl"
+
+    # Trợ lý cá nhân: công cụ
+    allow_internet: bool = True  # cho phép tìm web / xem thời tiết (câu tìm kiếm sẽ gửi ra Internet)
+    reminders_file: Path = PROJECT_ROOT / "data" / "reminders.json"
+    notes_file: Path = PROJECT_ROOT / "data" / "notes.md"
+    documents_dir: Path = PROJECT_ROOT / "knowledge" / "documents"  # tài liệu bạn đưa vào để hỏi đáp
 
     @property
     def whisper_dir(self) -> Path:
