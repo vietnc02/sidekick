@@ -8,10 +8,9 @@ models_dir = "models"
 llm_model = "qwen2.5:7b"
 llm_num_ctx = 2048
 
-# Nhận dạng giọng nói: "phowhisper-small" (VinAI, tốt nhất cho tiếng Việt, khuyên dùng) hoặc model Whisper gốc
-# "small" / "medium" / "large-v3-turbo". Có GPU NVIDIA dư VRAM thì đặt whisper_device = "cuda"
-whisper_model = "phowhisper-small"
-whisper_device = "cpu"
+# Nhận dạng giọng nói: "large-v3-turbo" (nghe tốt nhất, nên có GPU NVIDIA) hoặc "phowhisper-small" (nhẹ, chạy CPU)
+whisper_model = "large-v3-turbo"
+whisper_device = "auto"     # "auto" = GPU nếu có, không thì CPU
 
 # Giọng đọc Piper
 piper_voice = "vi_VN-vais1000-medium"
@@ -20,12 +19,18 @@ tts_length_scale = 1.0
 # Micro: bỏ trống để dùng mặc định, hoặc đặt chỉ số lấy từ `uv run sidekick --list-mics`
 # mic_device = 1
 silence_ms = 1500          # im lặng bao lâu thì coi là nói xong (ms)
+# mic_gain = 8.0           # micro thu quá nhỏ thì khuếch đại lên
 
-# Camera & cử chỉ ngón tay
-gestures_enabled = true
+# Camera & cử chỉ ngón tay (mặc định tắt cho nhẹ máy, bấm nút 📹 trong app để bật)
+gestures_enabled = false
 camera_index = 0
 gesture_hold_ms = 800       # giữ cử chỉ bao lâu mới tính
 gesture_cooldown_ms = 1500  # chống phát lặp cùng một cử chỉ
 
 # App cửa sổ: "push" = chỉ thu âm khi bấm nút micro hoặc giữ phím G; "always" = luôn nghe
 voice_mode = "push"
+always_on_top = true        # luôn nổi trên các cửa sổ khác
+window_bottom_right = true  # mở ở góc phải dưới màn hình
+window_width = 400
+window_height = 680
+global_hotkey = "right_ctrl"  # giữ để nói, nhấn nhanh để gõ, ở app nào cũng được ("" = tắt)

@@ -197,7 +197,8 @@ def test_app_names_heard_phonetically(monkeypatch):
 def test_contact_commands_route():
     from sidekick.tools import route_intent
 
-    for q in ["mở chat với Minh Thư", "nhắn tin cho Minh Thư nhé", "Tìm phần chat với Minh Thư trong Facebook",
+    assert route_intent("nhắn tin cho Minh Thư nhé", True) == ("compose_message", {"text": "Minh Thư nhé"})  # mở chat
+    for q in ["mở chat với Minh Thư", "Tìm phần chat với Minh Thư trong Facebook",
               "mở tin nhắn với Minh Thư trên messenger giúp tôi", "Sidekick ơi, mở cuộc trò chuyện với Minh Thư"]:
         assert route_intent(q, True) == ("open_chat", {"name": "Minh Thư"}), q
     assert route_intent("lưu liên hệ Minh Thư", True) == ("save_contact", {"name": "Minh Thư", "url": ""})
@@ -225,3 +226,55 @@ def test_contacts_fuzzy_and_clipboard(tmp_path, monkeypatch):
     assert opened == ["https://www.facebook.com/messages/t/1"] * 3
     assert not box.run("open_chat", {"name": "Minh Anh"}).ok  # chưa lưu -> mở Messenger và hướng dẫn
     assert tools.Contacts(s.contacts_file).names() == ["Minh Thư"]  # đã lưu ra file
+
+
+def test_route_system_and_media():
+    from sidekick.tools import route_intent
+
+    cases = {
+        "tăng âm lượng": ("volume", {"mode": "change", "percent": 10}),
+        "giảm âm lượng 20%": ("volume", {"mode": "change", "percent": -20}),
+        "âm lượng 50%": ("volume", {"mode": "set", "percent": 50}),
+        "tắt tiếng": ("volume", {"mode": "mute"}),
+        "chụp màn hình": ("screenshot", {}),
+        "khóa máy": ("lock_screen", {}),
+        "tắt máy sau 30 phút": ("power", {"action": "shutdown", "minutes": 30.0}),
+        "khởi động lại máy": ("power", {"action": "restart", "minutes": None}),
+        "hủy tắt máy": ("cancel_power", {}),
+        "bài tiếp theo": ("media", {"action": "next"}),
+        "bài trước": ("media", {"action": "prev"}),
+        "dừng nhạc": ("media", {"action": "pause"}),
+        "phát tiếp nhạc": ("media", {"action": "play"}),
+    }
+    for q, expected in cases.items():
+        assert route_intent(q, True) == expected, q
+    for q in ["tắt máy lạnh", "dịch câu này sang tiếng Anh", "dừng", "tiếng Anh khó không"]:
+        assert route_intent(q, True) is None, q
+
+
+def test_compose_message(tmp_path, monkeypatch):
+    import sidekick.system as system
+    import sidekick.tools as tools
+    from sidekick.config import Settings
+
+    s = Settings()
+    s.contacts_file = tmp_path / "contacts.tsv"
+    s.paste_delay_s = 0
+    clip, opened, pasted = [], [], []
+    monkeypatch.setattr(system, "write_clipboard", clip.append)
+    monkeypatch.setattr(system, "paste", lambda: pasted.append(True))
+    monkeypatch.setattr(tools.webbrowser, "open", opened.append)
+    box = tools.Toolbox(s, reminders=None)
+    box.contacts.add("Minh Thư", "https://www.facebook.com/messages/t/1")
+    for text, message in [("Minh Thư là tối nay 8 giờ họp", "tối nay 8 giờ họp"),
+                          ("Minh Thư: mai mình đến muộn", "mai mình đến muộn"),
+                          ("minh thư tối nay họp", "tối nay họp")]:  # không có "là": dò tên trong danh bạ
+        r = box.run("compose_message", {"text": text})
+        assert r.ok and clip[-1] == message, (text, clip)
+    import time
+
+    time.sleep(0.2)
+    assert opened == ["https://www.facebook.com/messages/t/1"] * 3 and len(pasted) == 3
+    n = len(clip)
+    assert box.run("compose_message", {"text": "Minh Thư"}).ok  # không có nội dung -> chỉ mở chat
+    assert box.run("compose_message", {"text": "Minh Thư nhé"}).ok and len(clip) == n  # "nhé" không phải tin nhắn

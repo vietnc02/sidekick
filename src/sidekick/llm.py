@@ -27,6 +27,7 @@ TOOLS_PROMPT = """
 Bạn có công cụ để làm việc giúp người dùng: đặt, xem, hủy lời nhắc và hẹn giờ; mở ứng dụng, trang web, thư mục; lưu ghi chú{internet}.
 - Khi người dùng nhờ làm những việc đó, hãy gọi công cụ tương ứng, rồi xác nhận ngắn gọn một câu (ví dụ "Xong, mình sẽ nhắc bạn lúc 3 giờ chiều.").
 - Không gọi công cụ khi chỉ cần trả lời bằng kiến thức của bạn.
+- Ngoài ra Sidekick tự xử lý các lệnh như: "nhắn Minh Thư là ...", "mở chat với ...", "bài tiếp theo", "dừng nhạc", "tăng âm lượng", "chụp màn hình", "khóa máy", "tắt máy sau 30 phút". Nếu người dùng muốn làm những việc này mà câu đến được với bạn, hãy gợi ý họ nói lại theo đúng mẫu đó.
 - TUYỆT ĐỐI không nói là đã làm (đã lưu, đã mở, đã đặt nhắc, đã tìm) nếu bạn chưa gọi công cụ và nhận được kết quả.
 {internet_rule}"""
 INTERNET_ON = (
@@ -37,7 +38,8 @@ INTERNET_ON = (
 INTERNET_OFF = ("", "- Bạn không truy cập được Internet: với tin tức, thời tiết, giá cả hay sự kiện mới, nói rõ là bạn không có thông tin cập nhật.")
 MAX_TOOL_ROUNDS = 3
 DIRECT_TOOLS = {"open_target", "play_youtube", "search_site", "set_reminder", "save_note",
-                "open_chat", "save_contact", "delete_contact", "list_contacts"}
+                "open_chat", "save_contact", "delete_contact", "list_contacts", "compose_message",
+                "media", "volume", "screenshot", "lock_screen", "power", "cancel_power"}
 
 # Câu xã giao: không cần tra kho kiến thức (tra sẽ ra tài liệu lạc đề, ví dụ "Hello" ~ "HTTP").
 SMALL_TALK = re.compile(

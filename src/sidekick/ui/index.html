@@ -234,9 +234,11 @@
     <img src="{{ICON}}" alt="">
     <h1>Sidekick</h1>
     <p>AI agent trợ lý cá nhân · chạy ngay trên máy bạn</p>
+    <p id="hotkeyHint" class="hidden"></p>
     <div class="gestures">
       <span>⏰ nhắc việc</span><span>🚀 mở app, web</span><span>🔎 tìm trên mạng</span>
       <span>🌤️ thời tiết</span><span>📝 ghi chú</span><span>📎 hỏi về tài liệu</span>
+      <span>✉️ nhắn tin hộ</span><span>⏯️ nhạc, video</span><span>🔊 âm lượng</span><span>📸 chụp màn hình</span>
     </div>
     <div class="gestures">
       <span>🖐️ tạm dừng</span><span>👍 tiếp tục</span><span>✊ dừng hẳn</span><span>🤙 giữ 2s: tắt app</span>
@@ -281,7 +283,7 @@ const GESTURE_LABELS = {
   pause: "🖐️ Tạm dừng", resume: "👍 Tiếp tục", stop: "✊ Dừng hẳn", quit: "🤙 Tắt app (giữ 2 giây)",
 };
 const ICON = "{{ICON}}";
-let api = null, ready = false, pushToTalk = false, gDown = false, micOn = false, camOn = false, botBubble = null, lastTime = 0, lastRow = null;
+let api = null, ready = false, pushToTalk = false, hotkey = "", gDown = false, micOn = false, camOn = false, botBubble = null, lastTime = 0, lastRow = null;
 
 function call(name, ...args) { if (api && api[name]) api[name](...args); }
 
@@ -326,7 +328,7 @@ function systemLine(text, cls) {
 
 const STATUS = {
   loading: (d) => "Đang khởi động... " + (d || ""),
-  idle: () => pushToTalk ? "Bấm 🎤 hoặc giữ phím G để nói" : micOn ? "Đang hoạt động · nói hoặc nhắn để hỏi" : "Đang hoạt động · nhắn để hỏi",
+  idle: () => pushToTalk ? (hotkey ? `Giữ ${hotkey} để nói, ở đâu cũng được` : "Bấm 🎤 hoặc giữ phím G để nói") : micOn ? "Đang hoạt động · nói hoặc nhắn để hỏi" : "Đang hoạt động · nhắn để hỏi",
   listening: (d) => "🎤 " + (d || "Đang nghe..."),
   thinking: (d) => d || "Đang suy nghĩ...",
   speaking: () => "🔊 Đang nói...",
@@ -413,9 +415,13 @@ window.ui = {
     $("camLabel").textContent = candidate ? GESTURE_LABELS[candidate] : "Giơ tay trước camera";
     $("camBar").style.width = Math.round((progress || 0) * 100) + "%";
   },
+  focusInput() {  // nhấn nhanh phím tắt: vào ô chat để gõ
+    if (!ready) return;
+    closeContacts(); input.focus(); input.select();
+  },
   mic(on) {
     micOn = on; $("btnMic").classList.toggle("off", !on);
-    $("btnMic").title = pushToTalk ? "Bấm để nói (hoặc giữ phím G)" : on ? "Tắt micro" : "Bật micro";
+    $("btnMic").title = pushToTalk ? `Bấm để nói (hoặc giữ phím ${hotkey || "G"})` : on ? "Tắt micro" : "Bật micro";
   },
   camera(on) {
     camOn = on; $("btnCam").classList.toggle("off", !on); $("btnCam").title = on ? "Tắt camera" : "Bật camera";
@@ -502,7 +508,14 @@ for (const c of document.querySelectorAll(".chip[data-g]")) c.onclick = () => ca
 
 window.addEventListener("pywebviewready", () => {
   api = window.pywebview.api;
-  api.ready().then((cfg) => { pushToTalk = !!(cfg && cfg.push_to_talk); if (pushToTalk) input.placeholder = "Aa  ·  giữ G để nói"; });
+  api.ready().then((cfg) => {
+    pushToTalk = !!(cfg && cfg.push_to_talk); hotkey = (cfg && cfg.hotkey) || "";
+    if (pushToTalk) input.placeholder = `Aa  ·  giữ ${hotkey || "G"} để nói`;
+    if (hotkey) {
+      $("hotkeyHint").innerHTML = `Đang dùng app khác vẫn gọi được: <b>giữ ${hotkey}</b> để nói, <b>nhấn nhanh</b> để gõ`;
+      $("hotkeyHint").classList.remove("hidden");
+    }
+  });
 });
 </script>
 </body>

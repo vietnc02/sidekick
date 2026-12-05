@@ -665,7 +665,18 @@ def clean_name(name: str) -> str:
     return NAME_TAIL_RE.sub("", name.strip(" ,.:")).strip(" ,.:")
 
 
+# "nhắn Minh Thư là tối nay 8 giờ họp", "gửi tin nhắn cho Minh Thư: mai mình đến muộn"
+COMPOSE_RE = re.compile(
+    r"^(?:hãy\s+)?(?:gửi tin nhắn|soạn tin nhắn|nhắn tin|soạn tin|gửi tin|nhắn|gửi)"
+    r"(?:\s+(?:giúp|hộ)(?:\s+(?:mình|tôi|tớ|tao))?)?\s+(?:cho|tới|đến|với)?\s*(?P<rest>.+)$",
+    re.IGNORECASE,
+)
+MESSAGE_SEP_RE = re.compile(r"^(?P<name>.+?)\s*(?:\s(?:là|rằng|nói là|bảo là|với nội dung|nội dung)\s|:\s*)(?P<msg>.+)$", re.IGNORECASE)
+
+
 def find_contact_command(t: str) -> tuple[str, dict] | None:
+    if (m := COMPOSE_RE.match(t)) and not QUESTION_RE.search(t):
+        return "compose_message", {"text": m.group("rest").strip()}
     if m := SAVE_CONTACT_RE.match(t):
         name = clean_name(m.group("name"))
         if name:
@@ -688,6 +699,70 @@ def find_contact_command(t: str) -> tuple[str, dict] | None:
     return None
 
 
+# ---------------------------------------------------------------- điều khiển máy & nhạc
+
+_MEDIA_NOUN = r"(?:nhạc|video|clip|bài hát|bài|youtube|spotify|phim)"
+MEDIA_NEXT_RE = re.compile(rf"(?:{_MEDIA_NOUN})\s+(?:tiếp theo|tiếp|kế tiếp|kế|sau)|qua bài|chuyển bài|đổi bài|next", re.IGNORECASE)
+MEDIA_PREV_RE = re.compile(rf"(?:{_MEDIA_NOUN})\s+(?:trước|lúc nãy|vừa nãy)|quay lại bài|lùi bài|previous", re.IGNORECASE)
+MEDIA_PAUSE_RE = re.compile(rf"(?<!\w)(?:tạm dừng|dừng|ngừng|tắt|pause)\s+(?:cái\s+)?{_MEDIA_NOUN}(?!\w)", re.IGNORECASE)
+MEDIA_PLAY_RE = re.compile(
+    rf"(?<!\w)(?:phát tiếp|tiếp tục|bật lại|mở lại|cho chạy tiếp|play)\s+(?:cái\s+)?{_MEDIA_NOUN}(?!\w)"
+    rf"|(?<!\w){_MEDIA_NOUN}\s+(?:tiếp đi|chạy tiếp)", re.IGNORECASE,
+)
+
+VOL_WORD = r"(?:âm lượng|volume|loa)"
+MUTE_RE = re.compile(r"(?<!\w)(?:tắt tiếng|tắt âm thanh|tắt loa|mute|bật tiếng|mở tiếng|bật âm thanh|bật loa|bỏ tắt tiếng)(?!\w)", re.IGNORECASE)
+VOLUME_SET_RE = re.compile(rf"{VOL_WORD}\s*(?:ở|về|lên|xuống|thành|mức|đến|tới)?\s*(?:mức\s*)?(?P<n>\d{{1,3}})\s*(?:%|phần trăm)?", re.IGNORECASE)
+VOLUME_UP_RE = re.compile(
+    rf"(?:tăng|vặn to|cho to|mở to|bật to)\s+(?:{VOL_WORD}|tiếng)|{VOL_WORD}\s+(?:to|lớn|cao)\s*(?:lên|hơn)?"
+    rf"|(?:to|lớn)\s+(?:tiếng|loa)\s+(?:lên|hơn)", re.IGNORECASE,
+)
+VOLUME_DOWN_RE = re.compile(
+    rf"(?:giảm|vặn nhỏ|cho nhỏ|bớt)\s+(?:{VOL_WORD}|tiếng)|{VOL_WORD}\s+(?:nhỏ|bé|thấp)\s*(?:lại|xuống|hơn)?"
+    rf"|(?:nhỏ|bé)\s+(?:tiếng|loa)\s+(?:lại|xuống|hơn)", re.IGNORECASE,
+)
+STEP_RE = re.compile(r"(?P<n>\d{1,3})\s*(?:%|phần trăm)", re.IGNORECASE)
+SCREENSHOT_RE = re.compile(r"chụp\s+(?:ảnh\s+|lại\s+)?màn hình|screenshot", re.IGNORECASE)
+LOCK_RE = re.compile(r"^(?:hãy\s+)?khóa\s+(?:máy|màn hình|máy tính)|lock\s+(?:máy|screen)", re.IGNORECASE)
+POWER_RE = re.compile(
+    rf"^(?:hãy\s+)?(?P<act>tắt máy(?: tính)?|tắt nguồn|khởi động lại(?: máy)?(?: tính)?|restart|shutdown)"
+    rf"(?:\s+(?:sau|trong)\s+{_NUM}\s*{_UNIT}(?:\s+nữa)?)?(?:\s+(?:giúp|cho|hộ|đi|nhé|nha|luôn)(?:\s+{_PRONOUN})?)*$",
+    re.IGNORECASE,
+)
+CANCEL_POWER_RE = re.compile(r"(?:hủy|huỷ|thôi|dừng|bỏ)\s+(?:lệnh\s+|việc\s+)?(?:tắt máy|khởi động lại|hẹn giờ tắt máy)|đừng tắt máy", re.IGNORECASE)
+
+
+def find_system_command(t: str) -> tuple[str, dict] | None:
+    if CANCEL_POWER_RE.search(t):
+        return "cancel_power", {}
+    if m := POWER_RE.match(t):
+        act = "restart" if re.search(r"khởi động lại|restart", m.group("act"), re.IGNORECASE) else "shutdown"
+        minutes = _minutes(m.group(2), m.group("unit")) if m.group(2) else None
+        return "power", {"action": act, "minutes": minutes}
+    if LOCK_RE.search(t):
+        return "lock_screen", {}
+    if SCREENSHOT_RE.search(t):
+        return "screenshot", {}
+    if MUTE_RE.search(t):
+        return "volume", {"mode": "mute"}
+    # "giảm âm lượng 20%" là giảm thêm 20%, còn "âm lượng 50%" là đặt về 50%: xét tăng/giảm trước
+    for pattern, sign in ((VOLUME_UP_RE, 1), (VOLUME_DOWN_RE, -1)):
+        if pattern.search(t):
+            step = STEP_RE.search(t)
+            return "volume", {"mode": "change", "percent": sign * (int(step.group("n")) if step else 10)}
+    if m := VOLUME_SET_RE.search(t):
+        return "volume", {"mode": "set", "percent": int(m.group("n"))}
+    if MEDIA_NEXT_RE.search(t):
+        return "media", {"action": "next"}
+    if MEDIA_PREV_RE.search(t):
+        return "media", {"action": "prev"}
+    if MEDIA_PAUSE_RE.search(t):
+        return "media", {"action": "pause"}
+    if MEDIA_PLAY_RE.search(t):
+        return "media", {"action": "play"}
+    return None
+
+
 def route_intent(text: str, allow_internet: bool) -> tuple[str, dict] | None:
     """Lệnh rõ ràng -> (tên công cụ, tham số). None = để LLM tự hiểu."""
     t = re.sub(r"\s+", " ", text.strip().rstrip(".!?"))
@@ -702,6 +777,10 @@ def route_intent(text: str, allow_internet: bool) -> tuple[str, dict] | None:
 
 
 def _route(t: str, allow_internet: bool) -> tuple[str, dict] | None:
+    # Điều khiển máy và nhạc/video: âm lượng, chụp màn hình, khóa máy, tắt máy, bài tiếp theo...
+    if found := find_system_command(t):
+        return found
+
     # Danh bạ chat: "mở chat với Minh Thư", "lưu liên hệ Minh Thư" (trước tìm kiếm: "tìm chat với X trên Facebook" là mở chat)
     if found := find_contact_command(t):
         return found
@@ -787,7 +866,107 @@ class Toolbox:
             ]
 
     # chỉ dùng cho lệnh xử lý trực tiếp, không đưa cho LLM
-    INTERNAL = {"open_target", "play_youtube", "search_site", "open_chat", "save_contact", "delete_contact", "list_contacts"}
+    INTERNAL = {
+        "open_target", "play_youtube", "search_site", "open_chat", "save_contact", "delete_contact", "list_contacts",
+        "compose_message", "media", "volume", "screenshot", "lock_screen", "power", "cancel_power",
+    }
+
+    # --- điều khiển máy & nhạc/video
+    def _t_media(self, action: str) -> ToolResult:
+        from . import system
+
+        if action == "next":
+            system.media("next")
+            return ToolResult("Đã chuyển bài tiếp theo.", "⏭️", "Bài tiếp theo", reply="Chuyển bài tiếp theo.")
+        if action == "prev":
+            system.media("prev")
+            return ToolResult("Đã quay lại bài trước.", "⏮️", "Bài trước", reply="Quay lại bài trước.")
+        system.media("play_pause")  # phím Play/Pause: bật/tắt luân phiên
+        if action == "pause":
+            return ToolResult("Đã tạm dừng nhạc/video.", "⏸️", "Tạm dừng nhạc/video", reply="Đã dừng.")
+        return ToolResult("Đã phát tiếp nhạc/video.", "▶️", "Phát tiếp nhạc/video", reply="Phát tiếp nhé.")
+
+    def _t_volume(self, mode: str, percent: int = 10) -> ToolResult:
+        from . import system
+
+        if mode == "mute":
+            system.volume_mute_toggle()
+            return ToolResult("Đã bật/tắt tiếng loa.", "🔇", "Bật/tắt tiếng", reply="Xong.")
+        if mode == "set":
+            system.volume_set(int(percent))
+            return ToolResult(f"Đã chỉnh âm lượng về {percent}%.", "🔊", f"Âm lượng {percent}%",
+                              reply=f"Âm lượng {percent} phần trăm.")
+        system.volume_change(int(percent))
+        word = "tăng" if percent > 0 else "giảm"
+        return ToolResult(f"Đã {word} âm lượng {abs(percent)}%.", "🔊" if percent > 0 else "🔉",
+                          f"{word.capitalize()} âm lượng {abs(percent)}%", reply=f"Đã {word} âm lượng.")
+
+    def _t_screenshot(self) -> ToolResult:
+        from . import system
+
+        path = system.screenshot()
+        return ToolResult(f"Đã chụp màn hình, lưu ở {path}.", "📸", f"Đã chụp màn hình: {path.name}",
+                          reply="Đã chụp màn hình, ảnh nằm trong thư mục Ảnh, mục Screenshots.")
+
+    def _t_lock_screen(self) -> ToolResult:
+        from . import system
+
+        system.lock()
+        return ToolResult("Đã khóa máy.", "🔒", "Đã khóa máy", reply="Đã khóa máy.")
+
+    def _t_power(self, action: str, minutes: float | None = None) -> ToolResult:
+        from . import system
+
+        seconds = 60 if minutes is None else int(minutes * 60)  # luôn chừa thời gian để kịp hủy
+        system.schedule_power(action, seconds)
+        what = "tắt máy" if action == "shutdown" else "khởi động lại"
+        when = fmt_duration(seconds / 60) + " nữa"
+        return ToolResult(f"Máy sẽ {what} sau {when}.", "⏻", f"Hẹn {what} sau {when}",
+                          reply=f"Máy sẽ {what} sau {when}. Nói hủy tắt máy nếu bạn đổi ý.")
+
+    def _t_cancel_power(self) -> ToolResult:
+        from . import system
+
+        if system.cancel_power():
+            return ToolResult("Đã hủy lệnh tắt máy.", "✅", "Đã hủy tắt máy", reply="Đã hủy, máy sẽ không tắt nữa.")
+        return ToolResult("Không có lệnh tắt máy nào đang chờ.", "ℹ️", "Không có lệnh tắt máy",
+                          reply="Không có lệnh tắt máy nào đang chờ cả.")
+
+    # --- soạn tin nhắn hộ
+    def _split_recipient(self, text: str) -> tuple[str, str]:
+        """'Minh Thư là tối nay 8 giờ họp' -> ('Minh Thư', 'tối nay 8 giờ họp'). Không có dấu tách thì dò theo danh bạ."""
+        if m := MESSAGE_SEP_RE.match(text):
+            return clean_name(m.group("name")), m.group("msg").strip()
+        words = text.split()
+        for k in range(min(5, len(words)), 0, -1):
+            candidate = " ".join(words[:k])
+            found = self.contacts.find(candidate)
+            if found and difflib.SequenceMatcher(None, _fold(found[0]), _fold(candidate)).ratio() >= 0.8:
+                return candidate, " ".join(words[k:]).strip(" ,:.")
+        return clean_name(text), ""
+
+    def _t_compose_message(self, text: str) -> ToolResult:
+        name, message = self._split_recipient(text)
+        if all(w.lower() in FILLER_WORDS | {"nhé", "nha", "nhá", "đi", "với", "giùm", "dùm"} for w in message.split()):
+            message = ""  # "nhắn tin cho Minh Thư nhé": không có nội dung, chỉ mở chat
+        if not message:
+            return self._t_open_chat(name)
+        from . import system
+
+        system.write_clipboard(message)
+        found = self.contacts.find(name)
+        if found is None:
+            result = self._t_open_chat(name)
+            hint = f"Mình đã copy sẵn tin nhắn. {result.reply}"
+            return ToolResult(hint, "💬", result.summary, reply=hint, ok=False)
+        contact, url = found
+        webbrowser.open(url) if url.startswith("http") else os.startfile(url)
+        if self.settings.auto_paste_message:
+            # đợi trang chat mở xong rồi dán (Ctrl+V) vào ô soạn tin; KHÔNG tự gửi, người dùng tự bấm Enter
+            threading.Timer(self.settings.paste_delay_s, system.paste).start()
+        return ToolResult(f"Đã mở chat với {contact} và dán sẵn tin nhắn: {message}", "✉️",
+                          f"Soạn tin cho {contact}: {message}",
+                          reply=f"Mình mở chat với {contact} và dán sẵn tin nhắn rồi, bạn xem lại rồi bấm Enter để gửi nhé.")
 
     # --- danh bạ chat
     def _t_open_chat(self, name: str) -> ToolResult:

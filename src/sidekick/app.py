@@ -32,6 +32,8 @@ OLLAMA_URL = "http://127.0.0.1:11434/api/version"
 class WebUI(UI):
     def __init__(self) -> None:
         self.window = None
+        self.always_on_top = False
+        self.hwnds: list[int] = []
         self.page_ready = threading.Event()
         self._frame_lock = threading.Lock()
 
@@ -83,9 +85,10 @@ class WebUI(UI):
         if self.window is not None:
             try:
                 self.window.restore()
-                self.window.on_top = True
-                time.sleep(0.5)
-                self.window.on_top = False
+                if not self.always_on_top:
+                    self.window.on_top = True
+                    time.sleep(0.5)
+                    self.window.on_top = False
             except Exception:
                 pass
 
@@ -125,14 +128,15 @@ class WebUI(UI):
 class Api:
     """Các hàm JavaScript gọi được qua window.pywebview.api.* (thuộc tính bắt đầu bằng _ bị ẩn)."""
 
-    def __init__(self, ui: WebUI, push_to_talk: bool) -> None:
+    def __init__(self, ui: WebUI, push_to_talk: bool, hotkey: str = "") -> None:
         self._ui = ui
         self._core: Core | None = None
         self._push_to_talk = push_to_talk
+        self._hotkey = hotkey  # tên phím tắt toàn hệ thống để hiện gợi ý, "" = không có
 
     def ready(self):
         self._ui.page_ready.set()
-        return {"push_to_talk": self._push_to_talk}
+        return {"push_to_talk": self._push_to_talk, "hotkey": self._hotkey}
 
     # ---------- bảng Danh bạ ----------
     def _contacts(self) -> list[dict]:
@@ -266,13 +270,21 @@ def ensure_ollama(ui: WebUI) -> bool:
 
 def _background(ui: WebUI, api: Api, settings) -> None:
     try:
-        _set_window_icon()
+        if os.name == "nt":
+            windows = _find_windows()
+            ui.hwnds = windows
+            _set_window_icon(windows)
+            if settings.window_bottom_right:
+                # Đợi trang tải xong: trước đó WinForms còn tự xếp lại vị trí cửa sổ.
+                ui.page_ready.wait(15)
+                _dock_bottom_right(windows, settings.always_on_top)
         if not ensure_ollama(ui):
             return
         core = Core(settings, ui, voice=True, tts=True, push_to_talk=settings.voice_mode == "push")
         core.load()
         api._core = core
         core.start()
+        _start_hotkey(ui, core, settings)
         if demo := os.environ.get("SIDEKICK_DEMO"):  # dùng khi phát triển: tự gửi sẵn câu hỏi
             for line in demo.split("|"):
                 core.submit_text(line)
@@ -282,10 +294,33 @@ def _background(ui: WebUI, api: Api, settings) -> None:
         ui.error(f"Không khởi động được: {e}")
 
 
-def _set_window_icon(timeout: float = 10) -> None:
-    """Đặt icon Sidekick cho cửa sổ (thanh tiêu đề, Alt+Tab, taskbar)."""
-    if os.name != "nt" or not ICON_ICO.exists():
+def _start_hotkey(ui: WebUI, core: Core, settings) -> None:
+    """Phím tắt dùng được cả khi đang ở app khác: giữ để nói, nhấn nhanh để mở ô chat."""
+    if os.name != "nt" or not settings.global_hotkey or not core.push_to_talk:
         return
+    from .hotkey import GlobalHotkey, bring_to_front, key_label
+
+    label = key_label(settings.global_hotkey)
+
+    def tap():
+        for hwnd in ui.hwnds:
+            bring_to_front(hwnd)
+        ui._js("focusInput")
+
+    try:
+        GlobalHotkey(
+            settings.global_hotkey,
+            on_hold_start=lambda: core.start_listening(hold=True, key=label),
+            on_hold_end=core.stop_listening,
+            on_tap=tap,
+            on_cancel=core.cancel_listening,
+        ).start()
+    except Exception as e:
+        ui.error(f"Không bật được phím tắt {label}: {e}")
+
+
+def _find_windows(timeout: float = 10) -> list[int]:
+    """Các cửa sổ chính (đang hiện) của tiến trình này, chờ tối đa timeout giây."""
     import ctypes
     from ctypes import wintypes
 
@@ -305,13 +340,68 @@ def _set_window_icon(timeout: float = 10) -> None:
     while not found and time.monotonic() < deadline:
         user32.EnumWindows(enum, 0)
         if not found:
-            time.sleep(0.2)
+            time.sleep(0.05)
+    return found
+
+
+def _set_window_icon(windows: list[int]) -> None:
+    """Đặt icon Sidekick cho cửa sổ (thanh tiêu đề, Alt+Tab, taskbar)."""
+    if not ICON_ICO.exists():
+        return
+    import ctypes
+
+    user32 = ctypes.windll.user32
     IMAGE_ICON, LR_LOADFROMFILE, WM_SETICON = 1, 0x10, 0x80
     big = user32.LoadImageW(None, str(ICON_ICO), IMAGE_ICON, 256, 256, LR_LOADFROMFILE)
     small = user32.LoadImageW(None, str(ICON_ICO), IMAGE_ICON, 32, 32, LR_LOADFROMFILE)
-    for hwnd in found:
+    for hwnd in windows:
         user32.SendMessageW(hwnd, WM_SETICON, 1, big)
         user32.SendMessageW(hwnd, WM_SETICON, 0, small)
+
+
+def _dock_bottom_right(windows: list[int], on_top: bool, margin: int = 12) -> None:
+    """Đưa cửa sổ xuống góc phải dưới màn hình chính, ngay trên thanh taskbar."""
+    import ctypes
+    from ctypes import wintypes
+
+    user32 = ctypes.windll.user32
+    work = wintypes.RECT()  # vùng màn hình trừ taskbar
+    user32.SystemParametersInfoW(0x0030, 0, ctypes.byref(work), 0)  # SPI_GETWORKAREA
+    HWND_TOPMOST, SWP_NOSIZE, SWP_NOZORDER, SWP_NOACTIVATE = -1, 0x1, 0x4, 0x10
+    for hwnd in windows:
+        outer = wintypes.RECT()
+        user32.GetWindowRect(hwnd, ctypes.byref(outer))
+        # Windows 10 có viền trong suốt quanh cửa sổ: lấy khung nhìn thấy để canh lề cho đều.
+        visible = wintypes.RECT()
+        if ctypes.windll.dwmapi.DwmGetWindowAttribute(
+            hwnd, 9, ctypes.byref(visible), ctypes.sizeof(visible)  # DWMWA_EXTENDED_FRAME_BOUNDS
+        ):
+            visible = outer
+        pad_left, pad_top = visible.left - outer.left, visible.top - outer.top
+        x = work.right - margin - (visible.right - visible.left) - pad_left
+        y = work.bottom - margin - (visible.bottom - visible.top) - pad_top
+        # Màn hình thấp hơn cửa sổ: giữ thanh tiêu đề trong màn hình để còn kéo được.
+        y = max(y, work.top - pad_top)
+        flags = SWP_NOSIZE | SWP_NOACTIVATE | (0 if on_top else SWP_NOZORDER)
+        user32.SetWindowPos(hwnd, HWND_TOPMOST if on_top else 0, x, y, 0, 0, flags)
+
+
+def _bottom_right_start(width: int, height: int, margin: int = 12) -> tuple[int, int]:
+    """Vị trí mở cửa sổ (pixel logic như pywebview dùng) gần góc phải dưới, trước khi canh chính xác."""
+    import ctypes
+    from ctypes import wintypes
+
+    user32 = ctypes.windll.user32
+    work = wintypes.RECT()
+    user32.SystemParametersInfoW(0x0030, 0, ctypes.byref(work), 0)
+    try:
+        scale = user32.GetDpiForSystem() / 96  # cùng hệ tọa độ với SystemParametersInfo
+    except AttributeError:
+        scale = 1.0
+    border = 7  # viền trong suốt của Windows 10 quanh cửa sổ
+    x = int(work.right / scale) - width - margin + border
+    y = int(work.bottom / scale) - height - margin + border
+    return max(x, 0), max(y, 0)
 
 
 def _message_box(text: str) -> None:
@@ -338,11 +428,29 @@ def main() -> None:
 
     settings = load_settings()
     ui = WebUI()
-    api = Api(ui, push_to_talk=settings.voice_mode == "push")
+    push = settings.voice_mode == "push"
+    hotkey = ""
+    if os.name == "nt" and push and settings.global_hotkey:
+        from .hotkey import key_label
+
+        hotkey = key_label(settings.global_hotkey)
+    api = Api(ui, push_to_talk=push, hotkey=hotkey)
     icon_url = "data:image/png;base64," + base64.b64encode(ICON_PNG.read_bytes()).decode()
     html = UI_HTML.read_text(encoding="utf-8").replace("{{ICON}}", icon_url)
+    ui.always_on_top = settings.always_on_top
+    x = y = None
+    if os.name == "nt" and settings.window_bottom_right:
+        x, y = _bottom_right_start(settings.window_width, settings.window_height)
     ui.window = webview.create_window(
-        "Sidekick", html=html, js_api=api, width=440, height=760, min_size=(360, 520)
+        "Sidekick",
+        html=html,
+        js_api=api,
+        width=settings.window_width,
+        height=settings.window_height,
+        x=x,
+        y=y,
+        min_size=(340, 480),
+        on_top=settings.always_on_top,
     )
     webview.start(_background, (ui, api, settings), icon=str(ICON_ICO))
 

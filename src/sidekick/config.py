@@ -68,12 +68,22 @@ class Settings:
     gesture_hold_ms: int = 800  # giữ cử chỉ bao lâu mới tính
     gesture_cooldown_ms: int = 1500  # tránh phát lặp cùng một cử chỉ
 
+    # Cửa sổ app
+    always_on_top: bool = True  # luôn nổi trên các cửa sổ khác
+    window_bottom_right: bool = True  # mở ra ở góc phải dưới màn hình, ngay trên taskbar
+    window_width: int = 400
+    window_height: int = 680
+    # Phím tắt dùng ở mọi nơi (không cần bấm vào cửa sổ): giữ để nói, nhấn nhanh để gõ chữ.
+    # "right_ctrl" (Ctrl phải), "right_alt", "caps_lock", "scroll_lock", "pause", "f8"... ; "" = tắt
+    global_hotkey: str = "right_ctrl"
 
     # Trợ lý cá nhân: công cụ
     allow_internet: bool = True  # cho phép tìm web / xem thời tiết (câu tìm kiếm sẽ gửi ra Internet)
     reminders_file: Path = PROJECT_ROOT / "data" / "reminders.json"
     notes_file: Path = PROJECT_ROOT / "data" / "notes.md"
     contacts_file: Path = PROJECT_ROOT / "data" / "contacts.tsv"  # danh bạ chat: tên -> link cuộc trò chuyện
+    auto_paste_message: bool = True  # soạn tin hộ: tự dán (Ctrl+V) vào ô chat sau khi mở; không bao giờ tự gửi
+    paste_delay_s: float = 4.0  # chờ trang chat mở xong rồi mới dán
     documents_dir: Path = PROJECT_ROOT / "knowledge" / "documents"  # tài liệu bạn đưa vào để hỏi đáp
 
     @property

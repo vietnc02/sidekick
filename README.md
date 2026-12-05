@@ -49,9 +49,13 @@ uv run sidekick-ingest               # nạp thư mục knowledge/ vào kho ki�
 uv run sidekick-app
 ```
 
-**Nói chuyện:** bấm nút 🎤 rồi nói (nói xong tự gửi, hoặc bấm lần nữa để gửi ngay), hoặc **giữ phím G** để nói và thả ra để gửi. Micro chỉ thu âm lúc đó, không nghe lén tiếng nhạc/video xung quanh (đổi `voice_mode = "always"` nếu muốn luôn nghe).
+**Nói chuyện:** bấm nút 🎤 rồi nói (nói xong tự gửi, hoặc bấm lần nữa để gửi ngay), hoặc **giữ phím G** để nói và thả ra để gửi. 
 
-Cửa sổ chat có bong bóng hội thoại, trạng thái *đang nghe / đang suy nghĩ / đang nói*, nút bật/tắt micro và camera, khung xem camera nhỏ, các nút thay cho cử chỉ (⏸ Tạm dừng, ▶ Tiếp tục, ⏹ Dừng hẳn). Tự bật Ollama nếu chưa chạy. Log ghi ở `data/sidekick.log`.
+**Không cần bấm vào cửa sổ:** đang dùng app nào cũng được, **giữ phím Ctrl phải** để nói, thả ra để gửi (cửa sổ bạn đang dùng vẫn giữ nguyên); **nhấn nhanh Ctrl phải** để nhảy vào ô chat gõ chữ. Bấm Ctrl phải kèm phím khác (Ctrl+C...) thì Sidekick bỏ qua. Đổi phím bằng `global_hotkey` trong `config.toml` (`right_alt`, `caps_lock`, `scroll_lock`, `pause`, `f8`...; `""` để tắt).
+
+Micro chỉ thu âm lúc đó, không nghe lén tiếng nhạc/video xung quanh (đổi `voice_mode = "always"` nếu muốn luôn nghe).
+
+Cửa sổ mở ở **góc phải dưới màn hình và luôn nổi trên các cửa sổ khác**, nên vừa làm việc vừa gọi được ngay (tắt bằng `always_on_top = false` / `window_bottom_right = false`, đổi cỡ bằng `window_width` / `window_height` trong `config.toml`). Cửa sổ chat có bong bóng hội thoại, trạng thái *đang nghe / đang suy nghĩ / đang nói*, nút bật/tắt micro và camera, khung xem camera nhỏ, các nút thay cho cử chỉ (⏸ Tạm dừng, ▶ Tiếp tục, ⏹ Dừng hẳn). Tự bật Ollama nếu chưa chạy. Log ghi ở `data/sidekick.log`.
 
 Trên Windows, chạy một lần để có icon **Sidekick** trên Desktop và Start Menu (ghim được lên taskbar):
 
@@ -101,6 +105,11 @@ Cứ nói tự nhiên hoặc nhắn tin:
 | "Mở thư mục Downloads" | 📂 Mở thư mục |
 | "Tìm giúp mình giá vàng hôm nay", "tin tức công nghệ mới nhất" | 🔎 Tìm trên web (DuckDuckGo) và tóm tắt, kèm nguồn |
 | "Thời tiết Hà Nội thế nào?" | 🌤️ Thời tiết hiện tại và trong ngày (wttr.in) |
+| "Nhắn Minh Thư là tối nay 8 giờ họp" | ✉️ Mở chat với Minh Thư và dán sẵn tin nhắn; bạn xem lại rồi tự bấm Enter để gửi |
+| "Bài tiếp theo", "bài trước", "dừng nhạc", "phát tiếp nhạc" | ⏯️ Điều khiển YouTube, Spotify... đang phát (như phím media) |
+| "Tăng/giảm âm lượng", "âm lượng 50%", "tắt tiếng" | 🔊 Chỉnh âm lượng máy |
+| "Chụp màn hình", "khóa máy" | 📸 Lưu ảnh vào Ảnh/Screenshots · 🔒 khóa máy |
+| "Tắt máy sau 30 phút", "khởi động lại máy", "hủy tắt máy" | ⏻ Hẹn giờ tắt/khởi động lại (luôn chừa ít nhất 1 phút để kịp hủy) |
 | "Mở chat với Minh Thư", "nhắn tin cho Minh Thư" | 💬 Mở thẳng cuộc trò chuyện (Messenger, Zalo web, Teams...) từ danh bạ |
 | Copy link cuộc trò chuyện rồi nói "lưu liên hệ Minh Thư" | 📇 Lưu vào danh bạ `data/contacts.tsv` (một lần cho mỗi người) |
 | "Ghi chú giúp mình: mật khẩu wifi phòng họp là ..." | 📝 Lưu vào `data/notes.md`, sau này hỏi lại được |

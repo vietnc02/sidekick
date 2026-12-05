@@ -64,6 +64,8 @@ class Core:
         self.listen_request = threading.Event()  # bấm mic / nhấn phím: bắt đầu nghe
         self.stop_request = threading.Event()  # bấm mic lần nữa / thả phím: gửi ngay
         self.listen_hold = False  # True khi đang giữ phím (không tự kết thúc khi im lặng)
+        self.listen_key = "G"  # tên phím đang giữ, để hiện gợi ý "thả phím ... để gửi"
+        self.cancel_request = threading.Event()  # bỏ câu đang thu (vd người dùng đang bấm tổ hợp phím)
         self.listening = False
 
         self.events: queue.Queue[tuple] = queue.Queue()
@@ -182,17 +184,24 @@ class Core:
         else:
             self.start_listening(hold=False)
 
-    def start_listening(self, hold: bool) -> None:
+    def start_listening(self, hold: bool, key: str = "G") -> None:
         """Bắt đầu nghe một câu. hold=True: đang giữ phím, chỉ dừng khi gọi stop_listening()."""
         if not (self.use_voice and self.push_to_talk) or self.listening:
             return
         if self.busy():
             self._interrupt()  # đang nói thì dừng lại để nghe người dùng
         self.listen_hold = hold
+        self.listen_key = key
         self.stop_request.clear()
+        self.cancel_request.clear()
         self.listen_request.set()
 
     def stop_listening(self) -> None:
+        self.stop_request.set()
+
+    def cancel_listening(self) -> None:
+        """Dừng nghe và bỏ luôn câu vừa thu, không gửi đi."""
+        self.cancel_request.set()
         self.stop_request.set()
 
     def set_mic(self, on: bool) -> None:
@@ -315,7 +324,7 @@ class Core:
             hold = self.listen_hold
             self.listening = True
             self.ui.mic_changed(True)
-            hint = "thả phím G để gửi" if hold else "nói xong mình tự gửi, hoặc bấm 🎤 lần nữa"
+            hint = f"thả {self.listen_key} để gửi" if hold else "nói xong mình tự gửi, hoặc bấm 🎤 lần nữa"
             self._set_status("listening", f"Đang nghe... {hint}")
             try:
                 audio = self.listener.listen(
@@ -327,7 +336,7 @@ class Core:
                 stopped_by_user = self.stop_request.is_set()
             finally:
                 self.listening = False
-            if audio is None:
+            if audio is None or self.cancel_request.is_set():
                 self._set_status("idle")
                 continue
             self._set_status("thinking", "Đang nghe lại câu bạn nói...")
