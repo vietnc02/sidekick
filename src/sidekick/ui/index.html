@@ -32,47 +32,69 @@
   html, body { height: 100%; margin: 0; }
   body {
     background: var(--bg); color: var(--text);
-    font: 15px/1.35 "Segoe UI", system-ui, -apple-system, Helvetica, Arial, sans-serif;
+    font: 14px/1.35 "Segoe UI", system-ui, -apple-system, Helvetica, Arial, sans-serif;
     display: flex; flex-direction: column; overflow: hidden; user-select: none;
   }
 
   /* ---------- Header ---------- */
   header {
-    display: flex; align-items: center; gap: 10px; padding: 10px 12px;
+    display: flex; align-items: center; gap: 8px; padding: 6px 8px;
     background: var(--panel); border-bottom: 1px solid var(--border); flex: none;
     box-shadow: 0 1px 2px rgba(0,0,0,.06); z-index: 2;
   }
-  .avatar { position: relative; width: 40px; height: 40px; flex: none; }
-  .avatar img { width: 100%; height: 100%; border-radius: 50%; display: block; }
+  .avatar { position: relative; width: 36px; height: 36px; flex: none; }
   .avatar .dot {
-    position: absolute; right: 0; bottom: 0; width: 12px; height: 12px; border-radius: 50%;
+    position: absolute; right: -1px; bottom: -1px; width: 11px; height: 11px; border-radius: 50%;
     background: var(--online); border: 2px solid var(--panel);
   }
   .avatar.offline .dot { background: #bcc0c4; }
   .who { flex: 1; min-width: 0; }
-  .who .name { font-weight: 600; font-size: 16px; }
-  .who .status { font-size: 12.5px; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .who .name { font-weight: 600; font-size: 14.5px; }
+  .who .status { font-size: 11.5px; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   .who .status.live { color: var(--accent); }
   .icon-btn {
-    width: 36px; height: 36px; border-radius: 50%; border: 0; background: transparent; color: var(--accent);
+    width: 32px; height: 32px; border-radius: 50%; border: 0; background: transparent; color: var(--accent);
     display: grid; place-items: center; cursor: pointer; flex: none; padding: 0;
   }
   .icon-btn:hover { background: var(--chip); }
-  .icon-btn svg { width: 22px; height: 22px; }
+  .icon-btn svg { width: 20px; height: 20px; }
   .icon-btn.off { color: var(--muted); }
   .icon-btn:disabled { opacity: .4; cursor: default; }
 
+  /* ---------- Robot Sidekick ---------- */
+  .bot-ava {
+    border-radius: 50%; overflow: hidden; display: block;
+    background: linear-gradient(150deg, #8a5cff 0%, #4f6bff 55%, #1aa0ff 100%);
+  }
+  .bot-ava svg { width: 100%; height: 100%; display: block; }
+  .robot .eye, .robot .mouth, .robot .eyes { transform-box: fill-box; transform-origin: center; }
+  .robot .eye { animation: rb-blink 4.5s infinite; }
+  .robot .bulb { fill: #5ef2ff; }
+  @keyframes rb-blink { 0%, 93%, 100% { transform: scaleY(1); } 96% { transform: scaleY(.1); } }
+  .live.listening .bulb { fill: #ff4d6d; animation: rb-glow .8s infinite alternate; }
+  .live.listening .eye { animation: none; transform: scale(1.25); }
+  .live.thinking .bulb { fill: #ffd84d; animation: rb-glow .5s infinite alternate; }
+  .live.thinking .eyes { animation: rb-look 1.6s ease-in-out infinite; }
+  .live.speaking .mouth { animation: rb-talk .18s infinite alternate; }
+  .live.paused .eye { animation: none; transform: scaleY(.2); }
+  .live.paused .bulb { fill: #bcc0c4; }
+  .offline .robot .eye { animation: none; transform: scaleY(.2); }
+  .offline .robot .bulb { fill: #bcc0c4; }
+  @keyframes rb-glow { from { opacity: 1; } to { opacity: .35; } }
+  @keyframes rb-look { 0%, 100% { transform: translateX(0); } 25% { transform: translateX(-3px); } 75% { transform: translateX(3px); } }
+  @keyframes rb-talk { from { transform: scale(1, 1); } to { transform: scale(.8, 2.6); } }
+
   /* ---------- Chat ---------- */
-  main { flex: 1; overflow-y: auto; padding: 8px 12px 4px; position: relative; scroll-behavior: smooth; }
+  main { flex: 1; overflow-y: auto; padding: 6px 8px 4px; position: relative; scroll-behavior: smooth; }
   main::-webkit-scrollbar { width: 8px; }
   main::-webkit-scrollbar-thumb { background: var(--border); border-radius: 4px; }
 
-  .intro { text-align: center; padding: 22px 8px 14px; }
-  .intro img { width: 76px; height: 76px; border-radius: 50%; }
-  .intro h1 { font-size: 19px; margin: 8px 0 2px; }
-  .intro p { margin: 0; color: var(--muted); font-size: 13px; }
-  .intro .gestures { display: flex; flex-wrap: wrap; justify-content: center; gap: 6px; margin-top: 12px; }
-  .intro .gestures span { background: var(--chip); border-radius: 12px; padding: 3px 9px; font-size: 12.5px; color: var(--muted); }
+  .intro { text-align: center; padding: 12px 4px 8px; }
+  .intro .bot-ava { width: 64px; height: 64px; margin: 0 auto; }
+  .intro h1 { font-size: 16px; margin: 6px 0 2px; }
+  .intro p { margin: 0; color: var(--muted); font-size: 12px; }
+  .intro .gestures { display: flex; flex-wrap: wrap; justify-content: center; gap: 4px; margin-top: 8px; }
+  .intro .gestures span { background: var(--chip); border-radius: 10px; padding: 2px 7px; font-size: 11.5px; color: var(--muted); }
 
   .time { text-align: center; color: var(--muted); font-size: 11.5px; margin: 14px 0 6px; }
   .system { text-align: center; color: var(--muted); font-size: 12.5px; margin: 8px 16px; }
@@ -80,12 +102,12 @@
 
   .row { display: flex; align-items: flex-end; gap: 7px; margin: 2px 0; }
   .row.user { justify-content: flex-end; }
-  .row .mini { width: 28px; height: 28px; border-radius: 50%; flex: none; }
+  .row .mini { width: 26px; height: 26px; flex: none; }
   .row.bot.grouped .mini { visibility: hidden; }
-  .col { display: flex; flex-direction: column; max-width: 76%; }
+  .col { display: flex; flex-direction: column; max-width: 80%; }
   .row.user .col { align-items: flex-end; }
   .bubble {
-    padding: 8px 12px; border-radius: 18px; white-space: pre-wrap; word-wrap: break-word;
+    padding: 7px 11px; border-radius: 17px; white-space: pre-wrap; word-wrap: break-word;
     user-select: text; animation: pop .16s ease-out;
   }
   @keyframes pop { from { transform: scale(.96); opacity: 0; } to { transform: none; opacity: 1; } }
@@ -125,7 +147,7 @@
 
   /* ---------- Camera ---------- */
   .cam {
-    position: absolute; top: 66px; right: 12px; width: 176px; border-radius: 14px; overflow: hidden;
+    position: absolute; top: 54px; right: 8px; width: 150px; border-radius: 14px; overflow: hidden;
     background: #000; box-shadow: var(--shadow); z-index: 3; cursor: pointer; transition: width .2s;
   }
   .cam.small { width: 92px; }
@@ -140,27 +162,27 @@
   .hidden { display: none !important; }
 
   /* ---------- Quick actions ---------- */
-  .chips { display: flex; gap: 6px; padding: 6px 12px 2px; overflow-x: auto; flex: none; scrollbar-width: none; }
+  .chips { display: flex; gap: 6px; padding: 4px 8px 2px; overflow-x: auto; flex: none; scrollbar-width: none; }
   .chips::-webkit-scrollbar { display: none; }
   .chip {
     border: 1px solid var(--border); background: var(--panel); color: var(--text); border-radius: 16px;
-    padding: 5px 11px; font: inherit; font-size: 13px; white-space: nowrap; cursor: pointer;
+    padding: 4px 10px; font: inherit; font-size: 12.5px; white-space: nowrap; cursor: pointer;
   }
   .chip:hover { background: var(--chip-hover); }
   .chip.stop { color: var(--danger); border-color: var(--danger); }
 
   /* ---------- Footer ---------- */
-  footer { display: flex; align-items: center; gap: 4px; padding: 8px 10px 10px; background: var(--panel); flex: none; }
+  footer { display: flex; align-items: center; gap: 2px; padding: 6px 6px 8px; background: var(--panel); flex: none; }
   .mic-btn.listening { color: #fff; background: var(--danger); animation: pulse 1.4s infinite; }
   @keyframes pulse { 0% { box-shadow: 0 0 0 0 rgba(228,30,63,.5); } 70% { box-shadow: 0 0 0 9px rgba(228,30,63,0); } 100% { box-shadow: none; } }
   .input {
-    flex: 1; display: flex; align-items: center; background: var(--chip); border-radius: 20px; padding: 0 12px; min-width: 0;
+    flex: 1; display: flex; align-items: center; background: var(--chip); border-radius: 18px; padding: 0 10px; min-width: 0;
   }
   .input input {
-    flex: 1; border: 0; outline: 0; background: transparent; color: var(--text); font: inherit; padding: 9px 0; min-width: 0;
+    flex: 1; border: 0; outline: 0; background: transparent; color: var(--text); font: inherit; padding: 7px 0; min-width: 0;
   }
   .input input::placeholder { color: var(--muted); }
-  .like { font-size: 22px; }
+  .like { font-size: 19px; }
 
   /* ---------- Danh bạ ---------- */
   .panel {
@@ -199,7 +221,7 @@
 </head>
 <body>
 <header>
-  <div class="avatar offline" id="avatar"><img src="{{ICON}}" alt=""><span class="dot"></span></div>
+  <div class="avatar offline" id="avatar"><div class="bot-ava live" id="robotHead" data-robot></div><span class="dot"></span></div>
   <div class="who">
     <div class="name">Sidekick</div>
     <div class="status" id="status">Đang khởi động...</div>
@@ -231,9 +253,9 @@
 
 <main id="chat">
   <div class="intro">
-    <img src="{{ICON}}" alt="">
+    <div class="bot-ava live" id="robotIntro" data-robot></div>
     <h1>Sidekick</h1>
-    <p>AI agent trợ lý cá nhân · chạy ngay trên máy bạn</p>
+    <p>Robot trợ lý của bạn · chạy ngay trên máy</p>
     <p id="hotkeyHint" class="hidden"></p>
     <div class="gestures">
       <span>⏰ nhắc việc</span><span>🚀 mở app, web</span><span>🔎 tìm trên mạng</span>
@@ -263,7 +285,7 @@
   <button class="icon-btn mic-btn" id="btnMic" title="Bật/tắt micro" disabled>
     <svg viewBox="0 0 24 24" fill="currentColor"><path d="M12 14a3 3 0 0 0 3-3V5a3 3 0 0 0-6 0v6a3 3 0 0 0 3 3zm5-3a5 5 0 0 1-10 0H5a7 7 0 0 0 6 6.92V21h2v-3.08A7 7 0 0 0 19 11h-2z"/></svg>
   </button>
-  <button class="icon-btn" id="btnCam" title="Bật/tắt camera (cử chỉ)" disabled>
+  <button class="icon-btn" id="btnCam" title="Bật/tắt camera (phím C)" disabled>
     <svg viewBox="0 0 24 24" fill="currentColor"><path d="M17 10.5V7a1 1 0 0 0-1-1H4a1 1 0 0 0-1 1v10a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1v-3.5l4 4v-11l-4 4z"/></svg>
   </button>
   <button class="icon-btn" id="btnAttach" title="Đưa tài liệu (PDF, Word, TXT) vào để hỏi đáp" disabled>
@@ -282,7 +304,21 @@ const chat = $("chat");
 const GESTURE_LABELS = {
   pause: "🖐️ Tạm dừng", resume: "👍 Tiếp tục", stop: "✊ Dừng hẳn", quit: "🤙 Tắt app (giữ 2 giây)",
 };
-const ICON = "{{ICON}}";
+// Robot vẽ bằng SVG: đầu, ăng-ten, tai, màn hình mặt, hai mắt, miệng (khung 64x64).
+const ROBOT_SVG = `<svg class="robot" viewBox="0 0 64 64" aria-hidden="true">
+  <line x1="32" y1="9" x2="32" y2="16" stroke="#fff" stroke-width="2.6" stroke-linecap="round"/>
+  <circle class="bulb" cx="32" cy="8" r="3.6"/>
+  <rect x="9.5" y="25" width="6" height="12" rx="2.5" fill="#dfe6ff"/>
+  <rect x="48.5" y="25" width="6" height="12" rx="2.5" fill="#dfe6ff"/>
+  <rect x="14" y="15" width="36" height="32" rx="11" fill="#fff"/>
+  <rect x="18.5" y="21" width="27" height="16" rx="7.5" fill="#1d2550"/>
+  <g class="eyes"><ellipse class="eye" cx="26.5" cy="29" rx="3.2" ry="3.8" fill="#5ef2ff"/>
+  <ellipse class="eye" cx="37.5" cy="29" rx="3.2" ry="3.8" fill="#5ef2ff"/></g>
+  <rect class="mouth" x="27" y="40.5" width="10" height="2.6" rx="1.3" fill="#6a5cff"/>
+  <rect x="21" y="49" width="22" height="16" rx="7" fill="#fff" opacity=".92"/>
+  <circle cx="32" cy="56" r="2.6" fill="#5ef2ff"/>
+</svg>`;
+for (const el of document.querySelectorAll("[data-robot]")) el.innerHTML = ROBOT_SVG;
 let api = null, ready = false, pushToTalk = false, hotkey = "", gDown = false, micOn = false, camOn = false, botBubble = null, lastTime = 0, lastRow = null;
 
 function call(name, ...args) { if (api && api[name]) api[name](...args); }
@@ -309,7 +345,7 @@ function addRow(who) {
   row.className = "row " + who;
   if (lastRow && lastRow.classList.contains(who)) { row.classList.add("grouped"); lastRow.classList.add("has-next"); }
   if (who === "bot") {
-    const img = document.createElement("img"); img.className = "mini"; img.src = ICON; row.appendChild(img);
+    const ava = document.createElement("div"); ava.className = "mini bot-ava"; ava.innerHTML = ROBOT_SVG; row.appendChild(ava);
   }
   const col = document.createElement("div"); col.className = "col"; row.appendChild(col);
   chat.appendChild(row);
@@ -328,7 +364,7 @@ function systemLine(text, cls) {
 
 const STATUS = {
   loading: (d) => "Đang khởi động... " + (d || ""),
-  idle: () => pushToTalk ? (hotkey ? `Giữ ${hotkey} để nói, ở đâu cũng được` : "Bấm 🎤 hoặc giữ phím G để nói") : micOn ? "Đang hoạt động · nói hoặc nhắn để hỏi" : "Đang hoạt động · nhắn để hỏi",
+  idle: () => pushToTalk ? (hotkey ? `Giữ ${hotkey} để nói` : "Bấm 🎤 hoặc giữ phím G để nói") : micOn ? "Đang hoạt động · nói hoặc nhắn để hỏi" : "Đang hoạt động · nhắn để hỏi",
   listening: (d) => "🎤 " + (d || "Đang nghe..."),
   thinking: (d) => d || "Đang suy nghĩ...",
   speaking: () => "🔊 Đang nói...",
@@ -340,6 +376,10 @@ window.ui = {
     $("status").textContent = (STATUS[state] || (() => state))(detail);
     $("status").classList.toggle("live", ["listening", "thinking", "speaking"].includes(state));
     $("btnMic").classList.toggle("listening", state === "listening");
+    for (const id of ["robotHead", "robotIntro"]) {  // robot đổi nét mặt theo trạng thái
+      const r = $(id); r.classList.remove("listening", "thinking", "speaking", "paused");
+      if (["listening", "thinking", "speaking", "paused"].includes(state)) r.classList.add(state);
+    }
     const talking = ["thinking", "speaking"].includes(state);
     $("chips").classList.toggle("hidden", !(talking || state === "paused"));
     $("chipPause").classList.toggle("hidden", !talking);
@@ -407,6 +447,12 @@ window.ui = {
     el.appendChild(document.createTextNode(text));
     chat.appendChild(el); lastRow = null; scroll(true);
   },
+  clear() {  // làm mới: xóa hết tin nhắn, chỉ giữ phần giới thiệu ở đầu
+    for (const el of [...chat.children]) if (!el.classList.contains("intro")) el.remove();
+    botBubble = null; lastRow = null; lastTime = 0;
+    $("chips").classList.add("hidden");
+    chat.scrollTop = 0;
+  },
   info(text) { systemLine(text); },
   error(text) { systemLine("⚠️ " + text, "error"); },
   frame(dataUrl, candidate, progress) {
@@ -424,7 +470,7 @@ window.ui = {
     $("btnMic").title = pushToTalk ? `Bấm để nói (hoặc giữ phím ${hotkey || "G"})` : on ? "Tắt micro" : "Bật micro";
   },
   camera(on) {
-    camOn = on; $("btnCam").classList.toggle("off", !on); $("btnCam").title = on ? "Tắt camera" : "Bật camera";
+    camOn = on; $("btnCam").classList.toggle("off", !on); $("btnCam").title = on ? "Tắt camera (phím C)" : "Bật camera (phím C)";
     $("cam").classList.toggle("hidden", !on);
     if (on) { $("camImg").classList.add("hidden"); $("camWait").classList.remove("hidden"); }
   },
@@ -449,12 +495,15 @@ function send() {
 $("btnSend").onclick = send;
 $("btnMic").onclick = () => call("mic_click");
 
-// Giữ phím G để nói, thả ra để gửi (khi không gõ trong ô chat). Esc để rời ô chat.
+// Giữ phím G để nói, thả ra để gửi; phím C bật/tắt camera (khi không gõ trong ô chat). Esc để rời ô chat.
 document.addEventListener("keydown", (e) => {
   const typing = document.activeElement && document.activeElement.tagName === "INPUT";
   if (e.key === "Escape") {
     if (!$("contactsPanel").classList.contains("hidden")) { closeContacts(); return; }
     if (typing) { document.activeElement.blur(); return; }
+  }
+  if (ready && !typing && !e.repeat && !e.ctrlKey && !e.altKey && !e.metaKey && e.key.toLowerCase() === "c") {
+    e.preventDefault(); call("set_camera", !camOn); return;
   }
   if (!pushToTalk || !ready || e.repeat || gDown) return;
   if (e.key.toLowerCase() !== "g" || e.ctrlKey || e.altKey || e.metaKey || typing) return;
@@ -512,7 +561,7 @@ window.addEventListener("pywebviewready", () => {
     pushToTalk = !!(cfg && cfg.push_to_talk); hotkey = (cfg && cfg.hotkey) || "";
     if (pushToTalk) input.placeholder = `Aa  ·  giữ ${hotkey || "G"} để nói`;
     if (hotkey) {
-      $("hotkeyHint").innerHTML = `Đang dùng app khác vẫn gọi được: <b>giữ ${hotkey}</b> để nói, <b>nhấn nhanh</b> để gõ`;
+      $("hotkeyHint").innerHTML = `Đang dùng app khác vẫn gọi được: <b>giữ ${hotkey}</b> để nói, <b>nhấn nhanh</b> để gõ<br>Trong cửa sổ này: phím <b>C</b> bật/tắt camera`;
       $("hotkeyHint").classList.remove("hidden");
     }
   });

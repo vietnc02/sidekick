@@ -36,6 +36,7 @@ class UI:
     def action(self, icon: str, text: str) -> None: ...  # Sidekick vừa dùng một công cụ
     def reminder(self, text: str) -> None: ...  # tới giờ nhắc
     def info(self, text: str) -> None: ...
+    def clear(self) -> None: ...  # xóa các tin nhắn đang hiện (làm mới / chủ đề mới)
     def error(self, text: str) -> None: ...
     def frame(self, image_bgr, candidate: str | None, progress: float) -> None: ...
     def mic_changed(self, on: bool) -> None: ...
@@ -64,7 +65,6 @@ class Core:
         self.listen_request = threading.Event()  # bấm mic / nhấn phím: bắt đầu nghe
         self.stop_request = threading.Event()  # bấm mic lần nữa / thả phím: gửi ngay
         self.listen_hold = False  # True khi đang giữ phím (không tự kết thúc khi im lặng)
-        self.listen_key = "G"  # tên phím đang giữ, để hiện gợi ý "thả phím ... để gửi"
         self.cancel_request = threading.Event()  # bỏ câu đang thu (vd người dùng đang bấm tổ hợp phím)
         self.listening = False
 
@@ -95,7 +95,8 @@ class Core:
         self._set_status("loading", "Đang mở kho kiến thức...")
         self.kb = kb = KnowledgeBase(s)
         self.reminders = Reminders(s.reminders_file, on_due=lambda r: self.events.put(("reminder", r)))
-        self.toolbox = Toolbox(s, self.reminders, kb, on_contacts_changed=self._refresh_vocabulary)
+        self.toolbox = Toolbox(s, self.reminders, kb, on_contacts_changed=self._refresh_vocabulary,
+                               on_words_changed=self._on_words_learned)
         self.agent = Sidekick(s, kb, self.toolbox)
 
         if self.use_tts:
@@ -122,8 +123,21 @@ class Core:
             return
         from .tools import vocabulary_hint
 
+        from .tools import load_learned_words
+
         names = ", ".join(self.toolbox.contacts.names())
-        self.transcriber.set_vocabulary(vocabulary_hint() + (f". Danh bạ: {names}" if names else ""))
+        # Từ bạn đã dạy (mới nhất trước): mồi cho Whisper viết đúng ngay từ đầu.
+        learned = list(dict.fromkeys(w for _, w in reversed(load_learned_words(self.settings.learned_words_file))))[:12]
+        self.transcriber.set_vocabulary(
+            vocabulary_hint()
+            + (f". Danh bạ: {names}" if names else "")
+            + (f". Từ hay dùng: {', '.join(learned)}" if learned else "")
+        )
+
+    def _on_words_learned(self) -> None:
+        if self.transcriber is not None:
+            self.transcriber.reload_fixes()
+        self._refresh_vocabulary()
 
     def start(self) -> None:
         self.reminders.start(self.stopping)
@@ -152,6 +166,8 @@ class Core:
         self._interrupt()
 
     def reset(self) -> None:
+        if self.busy():
+            self._interrupt()  # đang trả lời thì dừng ngay, không đợi nói xong mới làm mới
         self.events.put(("reset",))
 
     def request_exit(self) -> None:
@@ -184,14 +200,13 @@ class Core:
         else:
             self.start_listening(hold=False)
 
-    def start_listening(self, hold: bool, key: str = "G") -> None:
+    def start_listening(self, hold: bool) -> None:
         """Bắt đầu nghe một câu. hold=True: đang giữ phím, chỉ dừng khi gọi stop_listening()."""
         if not (self.use_voice and self.push_to_talk) or self.listening:
             return
         if self.busy():
             self._interrupt()  # đang nói thì dừng lại để nghe người dùng
         self.listen_hold = hold
-        self.listen_key = key
         self.stop_request.clear()
         self.cancel_request.clear()
         self.listen_request.set()
@@ -324,7 +339,7 @@ class Core:
             hold = self.listen_hold
             self.listening = True
             self.ui.mic_changed(True)
-            hint = f"thả {self.listen_key} để gửi" if hold else "nói xong mình tự gửi, hoặc bấm 🎤 lần nữa"
+            hint = "thả phím để gửi" if hold else "nói xong mình tự gửi"
             self._set_status("listening", f"Đang nghe... {hint}")
             try:
                 audio = self.listener.listen(
@@ -451,6 +466,7 @@ class Core:
 
     def _reset(self) -> None:
         self.agent.reset()
+        self.ui.clear()
         self.ui.info("Đã xóa lịch sử hội thoại. Bắt đầu chủ đề mới nhé!")
 
     def run(self) -> None:

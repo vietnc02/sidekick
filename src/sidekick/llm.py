@@ -16,9 +16,10 @@ Nhiệm vụ của bạn là hỗ trợ người dùng trong mọi việc hằng
 Người dùng nói chuyện với bạn qua micro hoặc ô chat, và có thể điều khiển bằng cử chỉ tay trước webcam: xòe bàn tay để tạm dừng, giơ ngón cái để tiếp tục, nắm tay để dừng hẳn, giữ ngón cái và ngón út 2 giây để tắt app.
 Nếu được hỏi về bản thân, hãy tự giới thiệu ngắn gọn những điều trên.
 Quy tắc:
-- Trả lời bằng tiếng Việt tự nhiên, thân thiện như một người trợ lý, giữ nguyên tên riêng và từ tiếng Anh thông dụng.
+- Luôn trả lời HOÀN TOÀN bằng tiếng Việt tự nhiên, thân thiện như một người trợ lý, giữ nguyên tên riêng và từ tiếng Anh thông dụng. Tuyệt đối không viết tiếng Trung hay chữ Hán.
 - Câu trả lời sẽ được ĐỌC THÀNH TIẾNG: không dùng markdown, không gạch đầu dòng, không emoji, không viết code trừ khi được yêu cầu.
 - Mặc định ngắn gọn 1 đến 3 câu, đi thẳng vào việc. Người dùng sẽ hỏi thêm nếu muốn chi tiết.
+- Người dùng hay nói pha từ tiếng Anh như giới trẻ (deadline, chill, crush, feedback, outfit, red flag...): hiểu đúng nghĩa và có thể dùng lại tự nhiên.
 - Câu hỏi có thể đến từ nhận dạng giọng nói nên đôi khi bị sai chính tả hoặc ghi theo phiên âm (ví dụ "du túp" là YouTube, "phây búc" là Facebook). Hãy đoán ý đúng theo ngữ cảnh.
 - Nếu có TÀI LIỆU THAM KHẢO và nó liên quan đến câu hỏi, ưu tiên dựa vào đó; nếu không liên quan thì bỏ qua hoàn toàn. Nếu không chắc chắn, nói thẳng là không chắc, không được bịa.
 - Với lời chào hay câu xã giao, đáp lại thân thiện, ngắn gọn, không tự giảng bài."""
@@ -27,7 +28,7 @@ TOOLS_PROMPT = """
 Bạn có công cụ để làm việc giúp người dùng: đặt, xem, hủy lời nhắc và hẹn giờ; mở ứng dụng, trang web, thư mục; lưu ghi chú{internet}.
 - Khi người dùng nhờ làm những việc đó, hãy gọi công cụ tương ứng, rồi xác nhận ngắn gọn một câu (ví dụ "Xong, mình sẽ nhắc bạn lúc 3 giờ chiều.").
 - Không gọi công cụ khi chỉ cần trả lời bằng kiến thức của bạn.
-- Ngoài ra Sidekick tự xử lý các lệnh như: "nhắn Minh Thư là ...", "mở chat với ...", "bài tiếp theo", "dừng nhạc", "tăng âm lượng", "chụp màn hình", "khóa máy", "tắt máy sau 30 phút". Nếu người dùng muốn làm những việc này mà câu đến được với bạn, hãy gợi ý họ nói lại theo đúng mẫu đó.
+- Ngoài ra Sidekick tự xử lý các lệnh như: "nhắn Minh Thư là ...", "mở chat với ...", "bài tiếp theo", "dừng nhạc", "tăng âm lượng", "chụp màn hình", "khóa máy", "tắt máy sau 30 phút", "sửa từ đét lai thành deadline" (dạy Sidekick nghe đúng một từ). Nếu người dùng muốn làm những việc này mà câu đến được với bạn, hãy gợi ý họ nói lại theo đúng mẫu đó.
 - TUYỆT ĐỐI không nói là đã làm (đã lưu, đã mở, đã đặt nhắc, đã tìm) nếu bạn chưa gọi công cụ và nhận được kết quả.
 {internet_rule}"""
 INTERNET_ON = (
@@ -39,7 +40,7 @@ INTERNET_OFF = ("", "- Bạn không truy cập được Internet: với tin tứ
 MAX_TOOL_ROUNDS = 3
 DIRECT_TOOLS = {"open_target", "play_youtube", "search_site", "set_reminder", "save_note",
                 "open_chat", "save_contact", "delete_contact", "list_contacts", "compose_message",
-                "media", "volume", "screenshot", "lock_screen", "power", "cancel_power"}
+                "media", "volume", "screenshot", "lock_screen", "power", "cancel_power", "learn_word"}
 
 # Câu xã giao: không cần tra kho kiến thức (tra sẽ ra tài liệu lạc đề, ví dụ "Hello" ~ "HTTP").
 SMALL_TALK = re.compile(
@@ -51,6 +52,17 @@ SMALL_TALK = re.compile(
 THIS_DOCUMENT_RE = re.compile(
     r"(?:tài liệu|file|tệp|văn bản|pdf|bài|cái này)\s*(?:này|vừa|đó|kia|mới|trên|gửi|đính kèm)", re.IGNORECASE
 )
+
+# Qwen đôi khi trượt sang tiếng Trung giữa câu: phát hiện chữ Hán/Nhật/Hàn và dấu câu toàn khổ.
+CJK_RE = re.compile(r"[　-ヿ㐀-䶿一-鿿가-힯＀-￯]")
+
+# Câu hỏi cần biết giờ hiện tại (nhắc việc, lịch, hôm nay thứ mấy...)
+TIME_WORDS = re.compile(
+    r"(?<!\w)(giờ|phút|giây|nhắc|hẹn|lịch|hôm nay|ngày|mai|tuần|tháng|năm|thứ mấy|sáng|trưa|chiều|tối|đêm|"
+    r"bao lâu|khi nào|lúc|nữa|sinh nhật|tết|deadline)(?!\w)",
+    re.IGNORECASE,
+)
+VIETNAMESE_ONLY = "Chỉ viết tiếng Việt, không dùng chữ Hán. Viết tiếp câu trả lời bằng tiếng Việt."
 
 # Cắt câu tại dấu kết câu theo sau là khoảng trắng (không cắt "Node.js", "v1.2").
 SENTENCE_END = re.compile(r"(?<=[.!?…:;])\s+|\n+")
@@ -117,11 +129,13 @@ class Sidekick:
         self.last_sources = [f"{h['title']} ({h['source']})" for h in hits]
         # Thời điểm hiện tại để đặt lời nhắc đúng giờ (để ở tin nhắn người dùng, không phải system prompt,
         # nhờ vậy phần system prompt + công cụ được Ollama cache lại giữa các câu hỏi).
-        prefix = f"(Bây giờ là {now_text()})\n" if self.toolbox else ""
+        # Chỉ kèm khi câu hỏi dính tới thời gian: kèm mọi lúc thì model hay đọc luôn ngày giờ ra đầu câu trả lời.
+        needs_time = self.toolbox is not None and not small_talk and TIME_WORDS.search(question)
+        note = f"\n\n(Ghi chú: bây giờ là {now_text()}. Không nhắc lại ghi chú này trừ khi cần.)" if needs_time else ""
         if not hits:
-            return prefix + question
+            return question + note
         context = "\n\n".join(f"[{h['title']}]\n{h['text']}" for h in hits)
-        return f"{prefix}TÀI LIỆU THAM KHẢO:\n{context}\n\nCÂU HỎI: {question}"
+        return f"TÀI LIỆU THAM KHẢO:\n{context}\n\nCÂU HỎI: {question}{note}"
 
     def ask(self, question: str, follow_up: bool = False) -> Iterator[str | ToolResult]:
         """Trả về từng câu ngay khi sinh xong, xen kẽ ToolResult khi Sidekick dùng công cụ.
@@ -165,14 +179,27 @@ class Sidekick:
                 )
                 calls = []
                 buffer = ""
+                drifted = False
                 for part in stream:
                     if part.message.tool_calls:
                         calls.extend(part.message.tool_calls)
                     piece = part.message.content or ""
+                    if m := CJK_RE.search(piece):  # trượt sang tiếng Trung: bỏ phần đó, ngừng luồng này
+                        piece, drifted = piece[: m.start()], True
                     answer += piece
                     buffer += piece
                     sentences, buffer = pop_sentences(buffer)
                     yield from sentences
+                    if drifted:
+                        break
+                if drifted:
+                    stream.close()
+                    # Cho model viết tiếp đúng chỗ đang dở, kèm lời nhắc chỉ dùng tiếng Việt.
+                    for piece in self._continue_in_vietnamese(messages, answer):
+                        answer += piece
+                        buffer += piece
+                        sentences, buffer = pop_sentences(buffer)
+                        yield from sentences
                 if buffer.strip():
                     yield buffer.strip()
                 if not calls or self.toolbox is None:
@@ -200,6 +227,28 @@ class Sidekick:
                 {"role": "assistant", "content": self.last_answer},
             ]
             self.history = self.history[-2 * self.settings.history_turns :]
+
+    def _continue_in_vietnamese(self, messages: list[dict], so_far: str) -> Iterator[str]:
+        """Sinh tiếp câu trả lời đang dở (assistant prefill), dừng hẳn nếu lại trượt sang tiếng Trung."""
+        retry = [*messages, {"role": "system", "content": VIETNAMESE_ONLY}]
+        if so_far.strip():
+            retry.append({"role": "assistant", "content": so_far})
+        stream = ollama.chat(
+            model=self.settings.llm_model,
+            messages=retry,
+            stream=True,
+            options=self._options(num_predict=self.settings.llm_max_tokens, temperature=0.2),
+            keep_alive=self.settings.llm_keep_alive,
+        )
+        try:
+            for part in stream:
+                piece = part.message.content or ""
+                if m := CJK_RE.search(piece):
+                    yield piece[: m.start()]
+                    return
+                yield piece
+        finally:
+            stream.close()
 
     def reset(self) -> None:
         self.history.clear()

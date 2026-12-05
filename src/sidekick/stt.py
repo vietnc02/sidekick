@@ -24,6 +24,11 @@ FRAME_BYTES = FRAME_SAMPLES * 2  # int16
 
 # "Mồi" ngữ cảnh cho Whisper để nhận đúng chính tả tên riêng / từ tiếng Anh hay gặp.
 ASR_PROMPT = (
+    # Câu nói pha tiếng Anh kiểu giới trẻ: Whisper bắt chước cách viết trong câu mồi, nên viết luôn "deadline",
+    # "chill" thay vì phiên âm "đét lai", "chiu". Đặt ĐẦU câu mồi: câu mồi quá dài thì Whisper cắt bỏ phần đầu,
+    # mất phần này còn hơn mất câu lệnh mẫu và tên app ở sau.
+    "Deadline gấp quá, check mail rồi gửi feedback cho team nhé. Tối nay chill, xem livestream của idol, "
+    "đăng story, review outfit. Đơn có freeship, voucher không? Đừng overthinking, toxic là red flag. "
     # Đo trên giọng người dùng: không có câu mồi kiểu lệnh, "Mở bài hát..." hay bị nghe thành "Mà/Màu bài hát...".
     "Mở YouTube. Mở bài hát trên YouTube. Bật nhạc. Mở Zalo. Tìm trên Google. Hẹn giờ 10 phút. "
     "Nhắc tôi lúc 8 giờ tối. Thời tiết hôm nay thế nào?"
@@ -133,7 +138,7 @@ class MicListener:
 
 
 # Cách đọc trùng với từ tiếng Việt thật -> không tự đổi ngược (vd "bờ ranh" = ranh giới, không phải "branch").
-VIETNAMESE_WORDS = {"bờ ranh"}
+VIETNAMESE_WORDS = {"bờ ranh", "mít tinh", "ai đồ"}
 
 
 class TermFixer:
@@ -143,9 +148,9 @@ class TermFixer:
     từ tiếng Việt thường), cộng thêm data/asr_fixes.tsv cho các biến thể hay gặp.
     """
 
-    def __init__(self, lexicon_file: Path, fixes_file: Path):
+    def __init__(self, lexicon_file: Path, *fixes_files: Path):
         mapping: dict[str, str] = {}
-        for path, min_words in ((lexicon_file, 2), (fixes_file, 1)):
+        for path, min_words in ((lexicon_file, 2), *((f, 1) for f in fixes_files)):
             if not path.exists():
                 continue
             for line in path.read_text(encoding="utf-8").splitlines():
@@ -190,7 +195,12 @@ class Transcriber:
         self.model_path = str(settings.whisper_dir / f"{name}-ct2") if self.is_pho else name
         self.device = self._load(settings.whisper_device)
         self.vocabulary = ""
-        self.fixer = TermFixer(settings.lexicon_file, settings.lexicon_file.with_name("asr_fixes.tsv"))
+        self.reload_fixes()
+
+    def reload_fixes(self) -> None:
+        """Nạp lại bảng sửa từ (gọi sau khi người dùng dạy thêm từ mới)."""
+        s = self.settings
+        self.fixer = TermFixer(s.lexicon_file, s.lexicon_file.with_name("asr_fixes.tsv"), s.learned_words_file)
 
     def _load(self, device: str) -> str:
         """Nạp model lên GPU nếu có (nhanh gấp ~7 lần), không được thì về CPU. Trả thiết bị đang dùng."""

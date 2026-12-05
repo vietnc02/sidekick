@@ -55,7 +55,7 @@ uv run sidekick-app
 
 Micro chỉ thu âm lúc đó, không nghe lén tiếng nhạc/video xung quanh (đổi `voice_mode = "always"` nếu muốn luôn nghe).
 
-Cửa sổ mở ở **góc phải dưới màn hình và luôn nổi trên các cửa sổ khác**, nên vừa làm việc vừa gọi được ngay (tắt bằng `always_on_top = false` / `window_bottom_right = false`, đổi cỡ bằng `window_width` / `window_height` trong `config.toml`). Cửa sổ chat có bong bóng hội thoại, trạng thái *đang nghe / đang suy nghĩ / đang nói*, nút bật/tắt micro và camera, khung xem camera nhỏ, các nút thay cho cử chỉ (⏸ Tạm dừng, ▶ Tiếp tục, ⏹ Dừng hẳn). Tự bật Ollama nếu chưa chạy. Log ghi ở `data/sidekick.log`.
+Sidekick là một **chú robot** 🤖 trong cửa sổ chat nhỏ gọn, đổi nét mặt theo trạng thái: chớp mắt khi chờ, đèn ăng-ten đỏ khi nghe, mắt đảo qua lại khi suy nghĩ, miệng mấp máy khi nói. Cửa sổ lần đầu mở ở **góc phải dưới màn hình và luôn nổi trên các cửa sổ khác**; kéo đi chỗ khác thì lần sau mở lại đúng chỗ đó (vị trí lưu ở `data/window.json`, xóa file để về lại góc). (tắt bằng `always_on_top = false` / `window_bottom_right = false`, đổi cỡ bằng `window_width` / `window_height` trong `config.toml`). Cửa sổ chat có bong bóng hội thoại, trạng thái *đang nghe / đang suy nghĩ / đang nói*, nút bật/tắt micro và camera, khung xem camera nhỏ, các nút thay cho cử chỉ (⏸ Tạm dừng, ▶ Tiếp tục, ⏹ Dừng hẳn). Tự bật Ollama nếu chưa chạy. Log ghi ở `data/sidekick.log`.
 
 Trên Windows, chạy một lần để có icon **Sidekick** trên Desktop và Start Menu (ghim được lên taskbar):
 
@@ -90,7 +90,7 @@ Giơ tay **lên ngang mặt, gần camera** và **giữ khoảng 1 giây** (tay 
 | ✊ Nắm tay | Dừng hẳn |
 | 🤙 Ngón cái + ngón út, giữ 2 giây | Tắt app |
 
-Camera mặc định tắt cho nhẹ máy; bấm nút 📹 để bật. Nếu nhận sai, chạy `uv run sidekick-gestures` để xem trực tiếp và chỉnh ngưỡng trong `src/sidekick/gestures.py`.
+Camera mặc định tắt cho nhẹ máy; bấm nút 📹 hoặc **phím C** (khi cửa sổ Sidekick đang được chọn và không gõ trong ô chat) để bật, bấm lần nữa để tắt. Nếu nhận sai, chạy `uv run sidekick-gestures` để xem trực tiếp và chỉnh ngưỡng trong `src/sidekick/gestures.py`.
 
 ## Trợ lý cá nhân: nhờ Sidekick làm việc
 
@@ -110,6 +110,7 @@ Cứ nói tự nhiên hoặc nhắn tin:
 | "Tăng/giảm âm lượng", "âm lượng 50%", "tắt tiếng" | 🔊 Chỉnh âm lượng máy |
 | "Chụp màn hình", "khóa máy" | 📸 Lưu ảnh vào Ảnh/Screenshots · 🔒 khóa máy |
 | "Tắt máy sau 30 phút", "khởi động lại máy", "hủy tắt máy" | ⏻ Hẹn giờ tắt/khởi động lại (luôn chừa ít nhất 1 phút để kịp hủy) |
+| "Sửa từ đét lai thành deadline", "dạy từ chiu là chill" | 🧠 Dạy Sidekick nghe đúng một từ nó hay nghe nhầm (lưu ở `data/learned_words.tsv`) |
 | "Mở chat với Minh Thư", "nhắn tin cho Minh Thư" | 💬 Mở thẳng cuộc trò chuyện (Messenger, Zalo web, Teams...) từ danh bạ |
 | Copy link cuộc trò chuyện rồi nói "lưu liên hệ Minh Thư" | 📇 Lưu vào danh bạ `data/contacts.tsv` (một lần cho mỗi người) |
 | "Ghi chú giúp mình: mật khẩu wifi phòng họp là ..." | 📝 Lưu vào `data/notes.md`, sau này hỏi lại được |
@@ -120,7 +121,8 @@ Tìm web và thời tiết là hai việc duy nhất gửi dữ liệu (câu tì
 ## Tùy biến
 
 - **Thêm kiến thức:** thả file `.md`/`.txt` vào `knowledge/` (mỗi mục `## Tiêu đề` thành một đoạn), rồi chạy lại `uv run sidekick-ingest`.
-- **Sửa từ bị nghe nhầm:** thêm dòng vào `data/asr_fixes.tsv` (`cách máy nghe nhầm<TAB>từ đúng`).
+- **Sửa từ bị nghe nhầm:** nói/gõ *"sửa từ X thành Y"*, hoặc thêm dòng vào `data/asr_fixes.tsv` (`cách máy nghe nhầm<TAB>từ đúng`). Sidekick đã biết sẵn ~80 từ tiếng Anh giới trẻ hay dùng (deadline, chill, crush, feedback, outfit, freeship, red flag...).
+- **Đổi icon:** sửa rồi chạy `uv run python scripts/make_icon.py`.
 - **Sửa cách đọc từ tiếng Anh:** thêm dòng vào `data/pronunciation.tsv` (`từ<TAB>cách đọc`). Từ viết tắt viết hoa như `AI` được tự đánh vần.
 
 ## Lộ trình

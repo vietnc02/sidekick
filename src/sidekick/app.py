@@ -22,7 +22,7 @@ from .core import Core, UI
 
 UI_HTML = Path(__file__).parent / "ui" / "index.html"
 ICON_ICO = PROJECT_ROOT / "assets" / "sidekick.ico"
-ICON_PNG = PROJECT_ROOT / "assets" / "sidekick.png"
+WINDOW_STATE = PROJECT_ROOT / "data" / "window.json"  # vị trí cửa sổ người dùng kéo tới, để lần sau mở lại đúng chỗ
 LOG_FILE = PROJECT_ROOT / "data" / "sidekick.log"
 # Trùng với AppUserModelID gắn trên shortcut (scripts/create-shortcuts.ps1) để taskbar gộp đúng icon.
 APP_ID = "vietnc02.Sidekick"
@@ -33,6 +33,7 @@ class WebUI(UI):
     def __init__(self) -> None:
         self.window = None
         self.always_on_top = False
+        self.dock_on_start = True  # False khi mở lại ở vị trí người dùng đã kéo tới
         self.hwnds: list[int] = []
         self.page_ready = threading.Event()
         self._frame_lock = threading.Lock()
@@ -95,6 +96,9 @@ class WebUI(UI):
     def error(self, text):
         print(f"[error] {text}")
         self._js("error", text)
+
+    def clear(self):
+        self._js("clear")
 
     def mic_changed(self, on):
         self._js("mic", on)
@@ -274,7 +278,7 @@ def _background(ui: WebUI, api: Api, settings) -> None:
             windows = _find_windows()
             ui.hwnds = windows
             _set_window_icon(windows)
-            if settings.window_bottom_right:
+            if settings.window_bottom_right and ui.dock_on_start:
                 # Đợi trang tải xong: trước đó WinForms còn tự xếp lại vị trí cửa sổ.
                 ui.page_ready.wait(15)
                 _dock_bottom_right(windows, settings.always_on_top)
@@ -310,7 +314,7 @@ def _start_hotkey(ui: WebUI, core: Core, settings) -> None:
     try:
         GlobalHotkey(
             settings.global_hotkey,
-            on_hold_start=lambda: core.start_listening(hold=True, key=label),
+            on_hold_start=lambda: core.start_listening(hold=True),
             on_hold_end=core.stop_listening,
             on_tap=tap,
             on_cancel=core.cancel_listening,
@@ -386,6 +390,51 @@ def _dock_bottom_right(windows: list[int], on_top: bool, margin: int = 12) -> No
         user32.SetWindowPos(hwnd, HWND_TOPMOST if on_top else 0, x, y, 0, 0, flags)
 
 
+def _load_window_pos() -> tuple[int, int] | None:
+    """Vị trí đã lưu (pixel logic), bỏ qua nếu nằm ngoài các màn hình hiện có (vd đã rút màn hình phụ)."""
+    try:
+        data = json.loads(WINDOW_STATE.read_text(encoding="utf-8"))
+        x, y = int(data["x"]), int(data["y"])
+    except (OSError, ValueError, KeyError, TypeError):
+        return None
+    import ctypes
+
+    user32 = ctypes.windll.user32
+    try:
+        scale = user32.GetDpiForSystem() / 96
+    except AttributeError:
+        scale = 1.0
+    # Toàn bộ vùng các màn hình: SM_XVIRTUALSCREEN, SM_YVIRTUALSCREEN, SM_CXVIRTUALSCREEN, SM_CYVIRTUALSCREEN
+    left, top = user32.GetSystemMetrics(76) / scale, user32.GetSystemMetrics(77) / scale
+    right, bottom = left + user32.GetSystemMetrics(78) / scale, top + user32.GetSystemMetrics(79) / scale
+    if left - 50 <= x <= right - 120 and top - 10 <= y <= bottom - 60:  # còn thấy được thanh tiêu đề
+        return x, y
+    return None
+
+
+def _remember_position(window) -> None:
+    """Lưu vị trí mỗi khi người dùng kéo cửa sổ (gộp lại, ghi sau khi thả tay 0,6 giây)."""
+    timer: list[threading.Timer | None] = [None]
+
+    def save(x, y):
+        try:
+            WINDOW_STATE.parent.mkdir(parents=True, exist_ok=True)
+            WINDOW_STATE.write_text(json.dumps({"x": x, "y": y}), encoding="utf-8")
+        except OSError:
+            pass
+
+    def on_moved(x, y):
+        if x <= -10000 or y <= -10000:  # thu nhỏ xuống taskbar: Windows dời cửa sổ ra (-32000, -32000)
+            return
+        if timer[0]:
+            timer[0].cancel()
+        timer[0] = threading.Timer(0.6, save, (x, y))
+        timer[0].daemon = True
+        timer[0].start()
+
+    window.events.moved += on_moved
+
+
 def _bottom_right_start(width: int, height: int, margin: int = 12) -> tuple[int, int]:
     """Vị trí mở cửa sổ (pixel logic như pywebview dùng) gần góc phải dưới, trước khi canh chính xác."""
     import ctypes
@@ -435,12 +484,13 @@ def main() -> None:
 
         hotkey = key_label(settings.global_hotkey)
     api = Api(ui, push_to_talk=push, hotkey=hotkey)
-    icon_url = "data:image/png;base64," + base64.b64encode(ICON_PNG.read_bytes()).decode()
-    html = UI_HTML.read_text(encoding="utf-8").replace("{{ICON}}", icon_url)
+    html = UI_HTML.read_text(encoding="utf-8")
     ui.always_on_top = settings.always_on_top
     x = y = None
     if os.name == "nt" and settings.window_bottom_right:
-        x, y = _bottom_right_start(settings.window_width, settings.window_height)
+        saved = _load_window_pos()
+        ui.dock_on_start = saved is None
+        x, y = saved or _bottom_right_start(settings.window_width, settings.window_height)
     ui.window = webview.create_window(
         "Sidekick",
         html=html,
@@ -449,9 +499,11 @@ def main() -> None:
         height=settings.window_height,
         x=x,
         y=y,
-        min_size=(340, 480),
+        min_size=(300, 420),
         on_top=settings.always_on_top,
     )
+    if os.name == "nt" and settings.window_bottom_right:
+        _remember_position(ui.window)
     webview.start(_background, (ui, api, settings), icon=str(ICON_ICO))
 
     # Cửa sổ đã đóng: dừng micro/camera/giọng đọc rồi thoát hẳn (các luồng nền là daemon).

@@ -777,6 +777,9 @@ def route_intent(text: str, allow_internet: bool) -> tuple[str, dict] | None:
 
 
 def _route(t: str, allow_internet: bool) -> tuple[str, dict] | None:
+    # Dạy từ mới cho nhận dạng giọng nói
+    if found := find_learn_command(t):
+        return found
     # Điều khiển máy và nhạc/video: âm lượng, chụp màn hình, khóa máy, tắt máy, bài tiếp theo...
     if found := find_system_command(t):
         return found
@@ -824,6 +827,42 @@ def _route(t: str, allow_internet: bool) -> tuple[str, dict] | None:
     return None
 
 
+# ---------------------------------------------------------------- dạy từ cho nhận dạng giọng nói
+# "sửa từ đét lai thành deadline", "dạy từ: chiu là chill", "học từ "phây" nghĩa là "Facebook""
+LEARN_RE = re.compile(
+    r"^(?:hãy\s+)?(?:sửa|dạy|học)(?:\s+(?:cho\s+)?(?:mình|tôi|tớ|tao|em|bạn))?\s+(?:từ|chữ)\s*:?\s*"
+    r"[\"“'‘]?(?P<heard>[^\"”'’]+?)[\"”'’]?\s+(?:thành|nghĩa là|là|=|->|→)\s+"
+    r"[\"“'‘]?(?P<word>[^\"”'’]+?)[\"”'’]?(?:\s+(?:nhé|nha|đi))?$",
+    re.IGNORECASE,
+)
+
+
+def find_learn_command(t: str) -> tuple[str, dict] | None:
+    m = LEARN_RE.match(t)
+    if not m:
+        return None
+    heard, word = m.group("heard").strip(), m.group("word").strip()
+    if not heard or not word or len(heard.split()) > 6 or len(word.split()) > 4 or heard.lower() == word.lower():
+        return None
+    # "sửa từ này thành tiếng Anh", "sửa chữ đó thành in hoa": nhờ sửa văn bản, không phải dạy từ
+    if heard.lower() in {"này", "đó", "kia", "ấy", "trên", "dưới", "sau", "trước"} or re.match(
+        r"(?:tiếng|chữ|in |viết|số)", word, re.IGNORECASE
+    ):
+        return None
+    return "learn_word", {"heard": heard, "word": word}
+
+
+def load_learned_words(path: Path) -> list[tuple[str, str]]:
+    if not path.exists():
+        return []
+    pairs = []
+    for line in path.read_text(encoding="utf-8").splitlines():
+        if "\t" in line and not line.startswith("#"):
+            heard, word = line.split("\t", 1)
+            pairs.append((heard.strip(), word.strip()))
+    return pairs
+
+
 # ---------------------------------------------------------------- hộp công cụ
 
 
@@ -839,12 +878,13 @@ def _fn(name: str, description: str, properties: dict, required: list[str]) -> d
 
 
 class Toolbox:
-    def __init__(self, settings: Settings, reminders: Reminders, kb=None, on_contacts_changed=None):
+    def __init__(self, settings: Settings, reminders: Reminders, kb=None, on_contacts_changed=None, on_words_changed=None):
         self.settings = settings
         self.reminders = reminders
         self.kb = kb
         self.contacts = Contacts(settings.contacts_file)
         self.on_contacts_changed = on_contacts_changed or (lambda: None)
+        self.on_words_changed = on_words_changed or (lambda: None)
         s = {"type": "string"}
         self.schemas = [
             _fn("set_reminder", "Đặt lời nhắc hoặc hẹn giờ. Dùng in_minutes cho 'sau X phút', at_time cho giờ cụ thể.",
@@ -868,7 +908,7 @@ class Toolbox:
     # chỉ dùng cho lệnh xử lý trực tiếp, không đưa cho LLM
     INTERNAL = {
         "open_target", "play_youtube", "search_site", "open_chat", "save_contact", "delete_contact", "list_contacts",
-        "compose_message", "media", "volume", "screenshot", "lock_screen", "power", "cancel_power",
+        "compose_message", "media", "volume", "screenshot", "lock_screen", "power", "cancel_power", "learn_word",
     }
 
     # --- điều khiển máy & nhạc/video
@@ -994,6 +1034,19 @@ class Toolbox:
         self.on_contacts_changed()
         return ToolResult(f"Đã lưu liên hệ {name}: {url}", "📇", f"Đã lưu {name} vào danh bạ",
                           reply=f"Đã lưu {name}. Lần sau bạn chỉ cần nói mở chat với {name}.")
+
+    def _t_learn_word(self, heard: str, word: str) -> ToolResult:
+        path = self.settings.learned_words_file
+        pairs = [(h, w) for h, w in load_learned_words(path) if h.lower() != heard.lower()]
+        pairs.append((heard, word))
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(
+            "# Từ bạn dạy Sidekick: <cách máy nghe nhầm><TAB><từ đúng>\n" + "".join(f"{h}\t{w}\n" for h, w in pairs),
+            encoding="utf-8",
+        )
+        self.on_words_changed()
+        return ToolResult(f"Đã học: {heard} -> {word}", "🧠", f'Đã học: "{heard}" → "{word}"',
+                          reply=f"Nhớ rồi, lần sau nghe thấy {heard} mình sẽ hiểu là {word}.")
 
     def _t_delete_contact(self, name: str) -> ToolResult:
         removed = self.contacts.remove(name)

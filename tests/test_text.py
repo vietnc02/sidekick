@@ -7,14 +7,14 @@ LEXICON = Path(__file__).resolve().parents[1] / "data" / "pronunciation.tsv"
 
 
 def test_pop_sentences_keeps_dotted_names_and_rest():
-    sentences, rest = pop_sentences("Node.js chạy JavaScript ở phía server. Nó dùng event loop và đang")
-    assert sentences == ["Node.js chạy JavaScript ở phía server."]
-    assert rest == "Nó dùng event loop và đang"
+    sentences, rest = pop_sentences("Trang Zing.vn có nhiều tin giải trí mới. Nó cập nhật liên tục và đang")
+    assert sentences == ["Trang Zing.vn có nhiều tin giải trí mới."]
+    assert rest == "Nó cập nhật liên tục và đang"
 
 
 def test_pop_sentences_merges_short_fragments():
-    sentences, _ = pop_sentences("Ví dụ: Docker giúp đóng gói ứng dụng. ")
-    assert sentences == ["Ví dụ: Docker giúp đóng gói ứng dụng."]
+    sentences, _ = pop_sentences("Ví dụ: YouTube giúp xem video miễn phí. ")
+    assert sentences == ["Ví dụ: YouTube giúp xem video miễn phí."]
 
 
 def test_lexicon_terms_and_acronyms():
@@ -278,3 +278,45 @@ def test_compose_message(tmp_path, monkeypatch):
     n = len(clip)
     assert box.run("compose_message", {"text": "Minh Thư"}).ok  # không có nội dung -> chỉ mở chat
     assert box.run("compose_message", {"text": "Minh Thư nhé"}).ok and len(clip) == n  # "nhé" không phải tin nhắn
+
+
+def test_youth_english_words_restored():
+    from sidekick.stt import TermFixer
+
+    data = LEXICON.parent
+    fixer = TermFixer(LEXICON, data / "asr_fixes.tsv")
+    assert fixer.apply("Mai đét lai rồi, tối nay chiu thôi") == "Mai deadline rồi, tối nay chill thôi"
+    assert fixer.apply("Đừng ô vơ thinh kinh nữa") == "Đừng overthinking nữa"
+    assert fixer.apply("xem lai xtrim của ai đôn") == "xem livestream của idol"
+    # Cụm tiếng Việt thật không bị đổi
+    assert fixer.apply("Áo của ai đồ này?") == "Áo của ai đồ này?"
+    assert fixer.apply("Chiều nay đi mít tinh") == "Chiều nay đi mít tinh"
+
+
+def test_tts_reads_youth_english_words():
+    lex = Lexicon(LEXICON)
+    assert lex.apply("Mai deadline rồi") == "Mai đét lai rồi"
+    assert lex.apply("Gửi feedback nhé") == "Gửi phít bách nhé"
+
+
+def test_learn_word_command(tmp_path):
+    from sidekick.config import Settings
+    from sidekick.tools import Reminders, Toolbox, load_learned_words, route_intent
+    from sidekick.stt import TermFixer
+
+    assert route_intent("sửa từ đét lai thành deadline", True) == ("learn_word", {"heard": "đét lai", "word": "deadline"})
+    assert route_intent("dạy từ: chiu là chill", True) == ("learn_word", {"heard": "chiu", "word": "chill"})
+    assert route_intent("sửa từ này thành tiếng Anh", True) is None
+    assert route_intent("sửa câu này thành tiếng Anh", True) is None
+    assert route_intent("từ deadline là gì", True) is None
+
+    settings = Settings(learned_words_file=tmp_path / "learned.tsv", reminders_file=tmp_path / "r.json",
+                        contacts_file=tmp_path / "c.tsv")
+    changed = []
+    box = Toolbox(settings, Reminders(settings.reminders_file, on_due=lambda *a: None), on_words_changed=lambda: changed.append(1))
+    assert box.run("learn_word", {"heard": "xờ lây", "word": "slay"}).ok
+    assert box.run("learn_word", {"heard": "xờ lây", "word": "Slay"}).ok  # dạy lại thì thay, không trùng
+    assert load_learned_words(settings.learned_words_file) == [("xờ lây", "Slay")]
+    assert changed == [1, 1]
+    fixer = TermFixer(tmp_path / "none.tsv", settings.learned_words_file)
+    assert fixer.apply("cô ấy xờ lây quá") == "cô ấy Slay quá"

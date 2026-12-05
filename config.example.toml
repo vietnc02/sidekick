@@ -31,6 +31,6 @@ gesture_cooldown_ms = 1500  # chống phát lặp cùng một cử chỉ
 voice_mode = "push"
 always_on_top = true        # luôn nổi trên các cửa sổ khác
 window_bottom_right = true  # mở ở góc phải dưới màn hình
-window_width = 400
-window_height = 680
+window_width = 340
+window_height = 540
 global_hotkey = "right_ctrl"  # giữ để nói, nhấn nhanh để gõ, ở app nào cũng được ("" = tắt)
