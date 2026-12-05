@@ -73,6 +73,7 @@ class Settings:
     allow_internet: bool = True  # cho phép tìm web / xem thời tiết (câu tìm kiếm sẽ gửi ra Internet)
     reminders_file: Path = PROJECT_ROOT / "data" / "reminders.json"
     notes_file: Path = PROJECT_ROOT / "data" / "notes.md"
+    contacts_file: Path = PROJECT_ROOT / "data" / "contacts.tsv"  # danh bạ chat: tên -> link cuộc trò chuyện
     documents_dir: Path = PROJECT_ROOT / "knowledge" / "documents"  # tài liệu bạn đưa vào để hỏi đáp
 
     @property

@@ -550,6 +550,144 @@ def _minutes(num: str, unit: str) -> float:
     return n / 60 if unit == "giây" else n * 60 if unit in ("tiếng", "giờ") else n
 
 
+# ---------------------------------------------------------------- danh bạ chat
+
+def _fold(text: str) -> str:
+    """Bỏ dấu, viết thường: 'Minh Thư' -> 'minh thu' (để so tên khi bị nghe nhầm dấu)."""
+    import unicodedata
+
+    text = unicodedata.normalize("NFD", text.lower()).replace("đ", "d")
+    return re.sub(r"\s+", " ", "".join(c for c in text if unicodedata.category(c) != "Mn")).strip()
+
+
+class Contacts:
+    """Danh bạ: tên -> link mở thẳng cuộc trò chuyện (Messenger, Zalo web, Teams...). Lưu ở data/contacts.tsv."""
+
+    def __init__(self, path: Path):
+        self.path = path
+        self.items: dict[str, str] = {}
+        if path.exists():
+            for line in path.read_text(encoding="utf-8").splitlines():
+                if "\t" in line and not line.startswith("#"):
+                    name, url = line.split("\t", 1)
+                    self.items[name.strip()] = url.strip()
+
+    def _save(self) -> None:
+        self.path.parent.mkdir(parents=True, exist_ok=True)
+        lines = ["# Danh bạ chat của Sidekick: <tên><TAB><link cuộc trò chuyện>"]
+        lines += [f"{n}\t{u}" for n, u in sorted(self.items.items())]
+        self.path.write_text("\n".join(lines) + "\n", encoding="utf-8")
+
+    def add(self, name: str, url: str) -> None:
+        for existing in list(self.items):  # lưu lại cùng tên thì thay link cũ
+            if _fold(existing) == _fold(name):
+                del self.items[existing]
+        self.items[name] = url
+        self._save()
+
+    def remove(self, name: str) -> str | None:
+        found = self.find(name)
+        if found:
+            del self.items[found[0]]
+            self._save()
+            return found[0]
+        return None
+
+    def find(self, name: str) -> tuple[str, str] | None:
+        """Khớp tên không phân biệt dấu, chịu được nghe nhầm nhẹ ('minh thu' ~ 'Minh Thư')."""
+        if not self.items:
+            return None
+        wanted = _fold(name)
+        folded = {_fold(n): n for n in self.items}
+        if wanted in folded:
+            n = folded[wanted]
+            return n, self.items[n]
+        contains = [f for f in folded if f in wanted or wanted in f]
+        best = min(contains, key=lambda f: abs(len(f) - len(wanted))) if contains else None
+        if best is None:
+            close = difflib.get_close_matches(wanted, list(folded), n=1, cutoff=0.75)
+            best = close[0] if close else None
+        return (folded[best], self.items[folded[best]]) if best else None
+
+    def names(self) -> list[str]:
+        return sorted(self.items)
+
+
+def read_clipboard() -> str:
+    if os.name != "nt":
+        return ""
+    import subprocess
+
+    try:
+        out = subprocess.run(
+            ["powershell", "-NoProfile", "-Command", "[Console]::OutputEncoding=[Text.Encoding]::UTF8; Get-Clipboard -Raw"],
+            capture_output=True, timeout=5, creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
+        ).stdout.decode("utf-8", "ignore")
+        return out.strip()
+    except Exception:
+        return ""
+
+
+_URL = r"(?P<url>(?:https?://|tel:|zalo://|msteams:)\S+)"
+SAVE_CONTACT_RE = re.compile(
+    rf"^(?:hãy\s+)?(?:lưu|thêm|ghi)\s+(?:vào\s+)?(?:liên hệ|danh bạ|số|chat|link chat)\s+(?:của\s+|tên\s+)?(?P<name>.+?)(?:\s*[:,\-]?\s*{_URL})?$",
+    re.IGNORECASE,
+)
+DELETE_CONTACT_RE = re.compile(r"^(?:hãy\s+)?(?:xóa|xoá|bỏ)\s+(?:liên hệ|danh bạ)\s+(?:của\s+)?(?P<name>.+)$", re.IGNORECASE)
+LIST_CONTACTS_RE = re.compile(r"(?:danh bạ|liên hệ)\s+(?:có|gồm)\s+(?:những\s+)?(?:ai|gì)|xem\s+danh bạ|mở\s+danh bạ", re.IGNORECASE)
+OPEN_CHAT_RE = re.compile(
+    r"(?:đoạn\s+|cuộc\s+|phần\s+|khung\s+)?(?:chat|tin nhắn|nhắn tin|trò chuyện|messenger|mess|inbox|ib)"
+    r"\s+(?:với|cho|của)\s+(?P<name>.+)$",
+    re.IGNORECASE,
+)
+# Đuôi câu không thuộc tên người: "... trên Facebook", "... cho tao", "... giúp mình nhé"
+_PRONOUNS = "mình|tôi|tớ|tao|em|anh|chị|mày|bạn|tui"
+_PRONOUN = rf"(?:{_PRONOUNS})"
+NAME_TAIL_RE = re.compile(
+    rf"(?:\s+(?:trên|trong|ở|qua|bằng)\s+(?:facebook|messenger|mess|zalo|teams)"
+    rf"|\s+(?:giúp|cho|hộ|giùm|dùm)(?:\s+{_PRONOUN})?|\s+{_PRONOUN}$|\s+(?:đi|nhé|nha|với|lên|luôn|nào|cái))+$",
+    re.IGNORECASE,
+)
+# Link mở thẳng một cuộc trò chuyện
+CHAT_URL_RE = re.compile(
+    r"(?:https?://)?(?:www\.)?(?:facebook\.com/messages/\S+|messenger\.com/\S+|m\.me/\S+|chat\.zalo\.me/\S+"
+    r"|zalo\.me/\S+|teams\.microsoft\.com/l/chat/\S+|web\.whatsapp\.com/\S+|wa\.me/\S+|t\.me/\S+)",
+    re.IGNORECASE,
+)
+_SAVE_WORDS = re.compile(
+    rf"(?<!\w)(?:hãy|lưu|thêm|ghi|vào|mở|bật|xem|truy cập|liên hệ|danh bạ|link|đường dẫn|chat|trò chuyện|tin nhắn|messenger|"
+    rf"của|với|là|đây|này|cho|giúp|hộ|nhé|nha|đi|{_PRONOUNS})(?!\w)",
+    re.IGNORECASE,
+)
+
+
+def clean_name(name: str) -> str:
+    return NAME_TAIL_RE.sub("", name.strip(" ,.:")).strip(" ,.:")
+
+
+def find_contact_command(t: str) -> tuple[str, dict] | None:
+    if m := SAVE_CONTACT_RE.match(t):
+        name = clean_name(m.group("name"))
+        if name:
+            return "save_contact", {"name": name, "url": m.group("url") or ""}
+    # Tin nhắn có link chat kèm tên ("Minh Thư https://...", "link chat với Minh Thư là https://..."): lưu luôn
+    if url := CHAT_URL_RE.search(t):
+        rest = (t[: url.start()] + " " + t[url.end():]).strip()
+        name = clean_name(re.sub(r"\s+", " ", _SAVE_WORDS.sub(" ", rest)))
+        link = url.group(0) if url.group(0).startswith("http") else "https://" + url.group(0)
+        if name and len(name.split()) <= 5:
+            return "save_contact", {"name": name, "url": link}
+    if m := DELETE_CONTACT_RE.match(t):
+        return "delete_contact", {"name": clean_name(m.group("name"))}
+    if LIST_CONTACTS_RE.search(t):
+        return "list_contacts", {}
+    if m := OPEN_CHAT_RE.search(t):
+        name = clean_name(m.group("name"))
+        if name and len(name.split()) <= 5 and not QUESTION_RE.search(t):
+            return "open_chat", {"name": name}
+    return None
+
+
 def route_intent(text: str, allow_internet: bool) -> tuple[str, dict] | None:
     """Lệnh rõ ràng -> (tên công cụ, tham số). None = để LLM tự hiểu."""
     t = re.sub(r"\s+", " ", text.strip().rstrip(".!?"))
@@ -564,6 +702,10 @@ def route_intent(text: str, allow_internet: bool) -> tuple[str, dict] | None:
 
 
 def _route(t: str, allow_internet: bool) -> tuple[str, dict] | None:
+    # Danh bạ chat: "mở chat với Minh Thư", "lưu liên hệ Minh Thư" (trước tìm kiếm: "tìm chat với X trên Facebook" là mở chat)
+    if found := find_contact_command(t):
+        return found
+
     # Tìm kiếm ngay trên một trang cụ thể (YouTube, Google, Shopee...)
     if found := find_site_search(t):
         return "search_site", {"site": found[0], "query": found[1]}
@@ -618,10 +760,12 @@ def _fn(name: str, description: str, properties: dict, required: list[str]) -> d
 
 
 class Toolbox:
-    def __init__(self, settings: Settings, reminders: Reminders, kb=None):
+    def __init__(self, settings: Settings, reminders: Reminders, kb=None, on_contacts_changed=None):
         self.settings = settings
         self.reminders = reminders
         self.kb = kb
+        self.contacts = Contacts(settings.contacts_file)
+        self.on_contacts_changed = on_contacts_changed or (lambda: None)
         s = {"type": "string"}
         self.schemas = [
             _fn("set_reminder", "Đặt lời nhắc hoặc hẹn giờ. Dùng in_minutes cho 'sau X phút', at_time cho giờ cụ thể.",
@@ -642,7 +786,48 @@ class Toolbox:
                 _fn("get_weather", "Xem thời tiết hiện tại và hôm nay của một địa điểm.", {"location": s}, ["location"]),
             ]
 
-    INTERNAL = {"open_target", "play_youtube", "search_site"}  # chỉ dùng cho lệnh xử lý trực tiếp, không đưa cho LLM
+    # chỉ dùng cho lệnh xử lý trực tiếp, không đưa cho LLM
+    INTERNAL = {"open_target", "play_youtube", "search_site", "open_chat", "save_contact", "delete_contact", "list_contacts"}
+
+    # --- danh bạ chat
+    def _t_open_chat(self, name: str) -> ToolResult:
+        found = self.contacts.find(name)
+        if found is None:
+            webbrowser.open("https://www.facebook.com/messages/")
+            hint = (f"Mình chưa có link chat với {name}. Mình mở Messenger rồi đó: bạn vào cuộc trò chuyện, "
+                    f"copy link trên thanh địa chỉ rồi nói 'lưu liên hệ {name}', lần sau mình mở thẳng được.")
+            return ToolResult(hint, "💬", f"Chưa có {name} trong danh bạ, đã mở Messenger", reply=hint, ok=False)
+        contact, url = found
+        if url.startswith("http"):
+            webbrowser.open(url)
+        else:
+            os.startfile(url)
+        return ToolResult(f"Đã mở chat với {contact}.", "💬", f"Mở chat với {contact}", reply=f"Đã mở chat với {contact}.")
+
+    def _t_save_contact(self, name: str, url: str = "") -> ToolResult:
+        url = url or read_clipboard()
+        if not re.match(r"^(?:https?://|tel:|zalo://|msteams:)\S+$", url):
+            hint = (f"Bạn mở cuộc trò chuyện với {name}, bấm vào thanh địa chỉ, copy link (Ctrl+C), "
+                    f"rồi nói lại 'lưu liên hệ {name}' nhé.")
+            return ToolResult(hint, "⚠️", "Chưa có link để lưu", reply=hint, ok=False)
+        name = " ".join(w[:1].upper() + w[1:] for w in name.split())
+        self.contacts.add(name, url)
+        self.on_contacts_changed()
+        return ToolResult(f"Đã lưu liên hệ {name}: {url}", "📇", f"Đã lưu {name} vào danh bạ",
+                          reply=f"Đã lưu {name}. Lần sau bạn chỉ cần nói mở chat với {name}.")
+
+    def _t_delete_contact(self, name: str) -> ToolResult:
+        removed = self.contacts.remove(name)
+        if not removed:
+            return ToolResult(f"Không có {name} trong danh bạ.", "⚠️", f"Không có {name} trong danh bạ",
+                              reply=f"Danh bạ không có {name}.", ok=False)
+        self.on_contacts_changed()
+        return ToolResult(f"Đã xóa {removed} khỏi danh bạ.", "🗑️", f"Đã xóa {removed}", reply=f"Đã xóa {removed} khỏi danh bạ.")
+
+    def _t_list_contacts(self) -> ToolResult:
+        names = self.contacts.names()
+        text = ("Danh bạ có: " + ", ".join(names) + ".") if names else "Danh bạ đang trống."
+        return ToolResult(text, "📇", f"Danh bạ: {len(names)} người", reply=text)
 
     def _t_search_site(self, site: str, query: str) -> ToolResult:
         url = SEARCH_URLS[site].format(urllib.parse.quote(query))

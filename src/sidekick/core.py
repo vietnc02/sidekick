@@ -76,6 +76,7 @@ class Core:
         self.agent = None
         self.kb = None
         self.reminders = None
+        self.toolbox = None
         self.speaker = None
         self.listener = self.transcriber = None
         self.watcher = None
@@ -92,7 +93,8 @@ class Core:
         self._set_status("loading", "Đang mở kho kiến thức...")
         self.kb = kb = KnowledgeBase(s)
         self.reminders = Reminders(s.reminders_file, on_due=lambda r: self.events.put(("reminder", r)))
-        self.agent = Sidekick(s, kb, Toolbox(s, self.reminders, kb))
+        self.toolbox = Toolbox(s, self.reminders, kb, on_contacts_changed=self._refresh_vocabulary)
+        self.agent = Sidekick(s, kb, self.toolbox)
 
         if self.use_tts:
             self._set_status("loading", "Đang nạp giọng đọc...")
@@ -106,13 +108,20 @@ class Core:
 
             self.listener = MicListener(s)
             self.transcriber = Transcriber(s)
-            from .tools import vocabulary_hint
-
             # Quét tên app trên máy ("Teams" thay vì "Tim") ở luồng nền: đỡ ~1.5 giây lúc khởi động.
-            threading.Thread(target=lambda: self.transcriber.set_vocabulary(vocabulary_hint()), daemon=True).start()
+            threading.Thread(target=self._refresh_vocabulary, daemon=True).start()
 
         self._set_status("loading", "Đang nạp mô hình ngôn ngữ...")
         self.agent.warmup()
+
+    def _refresh_vocabulary(self) -> None:
+        """Mồi cho nhận dạng giọng nói tên app trên máy và tên trong danh bạ ("Minh Thư" thay vì "minh thu")."""
+        if self.transcriber is None:
+            return
+        from .tools import vocabulary_hint
+
+        names = ", ".join(self.toolbox.contacts.names())
+        self.transcriber.set_vocabulary(vocabulary_hint() + (f". Danh bạ: {names}" if names else ""))
 
     def start(self) -> None:
         self.reminders.start(self.stopping)
@@ -419,6 +428,8 @@ class Core:
 
     def _handle_text(self, text: str, voice: bool, stt_seconds: float | None) -> bool:
         """Trả False nếu người dùng muốn thoát."""
+        if not voice:
+            print(f"[nhắn] {time.strftime('%H:%M:%S')} {text!r}")
         self.ui.user(text, voice, stt_seconds)
         normalized = text.lower().strip(" .!?")
         if normalized in EXIT_WORDS:

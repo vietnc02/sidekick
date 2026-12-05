@@ -13,6 +13,7 @@ data/lancedb/
 data/*.log
 data/notes.md
 data/reminders.json
+data/contacts.tsv
 knowledge/documents/
 data/recordings/
 *.wav

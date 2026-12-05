@@ -101,6 +101,8 @@ Cứ nói tự nhiên hoặc nhắn tin:
 | "Mở thư mục Downloads" | 📂 Mở thư mục |
 | "Tìm giúp mình giá vàng hôm nay", "tin tức công nghệ mới nhất" | 🔎 Tìm trên web (DuckDuckGo) và tóm tắt, kèm nguồn |
 | "Thời tiết Hà Nội thế nào?" | 🌤️ Thời tiết hiện tại và trong ngày (wttr.in) |
+| "Mở chat với Minh Thư", "nhắn tin cho Minh Thư" | 💬 Mở thẳng cuộc trò chuyện (Messenger, Zalo web, Teams...) từ danh bạ |
+| Copy link cuộc trò chuyện rồi nói "lưu liên hệ Minh Thư" | 📇 Lưu vào danh bạ `data/contacts.tsv` (một lần cho mỗi người) |
 | "Ghi chú giúp mình: mật khẩu wifi phòng họp là ..." | 📝 Lưu vào `data/notes.md`, sau này hỏi lại được |
 | Bấm 📎 chọn file PDF / Word / TXT | 📚 Đọc tài liệu vào kho kiến thức để hỏi đáp về nội dung |
 

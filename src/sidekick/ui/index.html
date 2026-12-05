@@ -161,6 +161,40 @@
   }
   .input input::placeholder { color: var(--muted); }
   .like { font-size: 22px; }
+
+  /* ---------- Danh bạ ---------- */
+  .panel {
+    position: absolute; inset: 0; background: var(--bg); z-index: 5; display: flex; flex-direction: column;
+    animation: pop .15s ease-out;
+  }
+  .panel-head { display: flex; align-items: center; gap: 8px; padding: 12px; border-bottom: 1px solid var(--border); }
+  .panel-head h2 { flex: 1; margin: 0; font-size: 17px; }
+  .panel-body { flex: 1; overflow-y: auto; padding: 8px 12px; }
+  .contact { display: flex; align-items: center; gap: 10px; padding: 8px; border-radius: 10px; cursor: pointer; }
+  .contact:hover { background: var(--chip); }
+  .contact .ava {
+    width: 36px; height: 36px; border-radius: 50%; background: var(--user-grad); color: #fff; flex: none;
+    display: grid; place-items: center; font-weight: 600;
+  }
+  .contact .info { flex: 1; min-width: 0; }
+  .contact .info b { display: block; font-weight: 600; }
+  .contact .info span { font-size: 12px; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; display: block; }
+  .contact .del { border: 0; background: transparent; color: var(--muted); cursor: pointer; font-size: 16px; padding: 6px; border-radius: 50%; }
+  .contact .del:hover { background: var(--chip-hover); color: var(--danger); }
+  .empty { color: var(--muted); text-align: center; padding: 24px 12px; font-size: 13.5px; line-height: 1.5; }
+  .panel-form { border-top: 1px solid var(--border); padding: 10px 12px 12px; display: flex; flex-direction: column; gap: 6px; }
+  .panel-form label { font-size: 12.5px; color: var(--muted); }
+  .panel-form input {
+    border: 1px solid var(--border); background: var(--chip); color: var(--text); border-radius: 10px;
+    padding: 8px 10px; font: inherit; outline: none;
+  }
+  .panel-form input:focus { border-color: var(--accent); }
+  .panel-form button {
+    margin-top: 4px; border: 0; border-radius: 10px; padding: 9px; font: inherit; font-weight: 600; color: #fff;
+    background: var(--user-grad); cursor: pointer;
+  }
+  .panel-form .msg { font-size: 12.5px; min-height: 16px; }
+  .panel-form .msg.err { color: var(--danger); }
 </style>
 </head>
 <body>
@@ -170,10 +204,30 @@
     <div class="name">Sidekick</div>
     <div class="status" id="status">Đang khởi động...</div>
   </div>
+  <button class="icon-btn" id="btnContacts" title="Danh bạ chat" disabled>
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><circle cx="9" cy="8" r="3.5"/><path d="M2.5 20a6.5 6.5 0 0 1 13 0"/><path d="M17 4.5a3.5 3.5 0 0 1 0 7"/><path d="M19 14.5a6 6 0 0 1 3 5.5"/></svg>
+  </button>
   <button class="icon-btn" id="btnReset" title="Chủ đề mới" disabled>
     <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 12a9 9 0 1 0 3-6.7"/><path d="M3 4v5h5"/></svg>
   </button>
 </header>
+
+<div class="panel hidden" id="contactsPanel">
+  <div class="panel-head">
+    <h2>📇 Danh bạ chat</h2>
+    <button class="icon-btn" id="btnCloseContacts" title="Đóng">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"><path d="M6 6l12 12M18 6L6 18"/></svg>
+    </button>
+  </div>
+  <div class="panel-body" id="contactList"></div>
+  <div class="panel-form">
+    <label>Thêm người: mở cuộc trò chuyện trên Messenger/Zalo, copy link trên thanh địa chỉ rồi dán vào đây.</label>
+    <input id="cName" placeholder="Tên, ví dụ: Minh Thư" autocomplete="off">
+    <input id="cUrl" placeholder="Link chat, ví dụ: https://www.facebook.com/messages/t/..." autocomplete="off">
+    <button id="btnSaveContact">Lưu vào danh bạ</button>
+    <div class="msg" id="cMsg"></div>
+  </div>
+</div>
 
 <main id="chat">
   <div class="intro">
@@ -292,7 +346,7 @@ window.ui = {
     if (state !== "loading" && !ready) {
       ready = true;
       $("avatar").classList.remove("offline");
-      for (const id of ["msg", "btnMic", "btnCam", "btnReset", "btnAttach"]) $(id).disabled = false;
+      for (const id of ["msg", "btnMic", "btnCam", "btnReset", "btnAttach", "btnContacts"]) $(id).disabled = false;
       if (!pushToTalk) $("msg").focus();  // để phím G dùng được ngay
     }
   },
@@ -391,9 +445,13 @@ $("btnMic").onclick = () => call("mic_click");
 
 // Giữ phím G để nói, thả ra để gửi (khi không gõ trong ô chat). Esc để rời ô chat.
 document.addEventListener("keydown", (e) => {
-  if (e.key === "Escape" && document.activeElement === input) { input.blur(); return; }
+  const typing = document.activeElement && document.activeElement.tagName === "INPUT";
+  if (e.key === "Escape") {
+    if (!$("contactsPanel").classList.contains("hidden")) { closeContacts(); return; }
+    if (typing) { document.activeElement.blur(); return; }
+  }
   if (!pushToTalk || !ready || e.repeat || gDown) return;
-  if (e.key.toLowerCase() !== "g" || e.ctrlKey || e.altKey || e.metaKey || document.activeElement === input) return;
+  if (e.key.toLowerCase() !== "g" || e.ctrlKey || e.altKey || e.metaKey || typing) return;
   e.preventDefault(); gDown = true; call("ptt_press");
 });
 document.addEventListener("keyup", (e) => {
@@ -402,6 +460,42 @@ document.addEventListener("keyup", (e) => {
 window.addEventListener("blur", () => { if (gDown) { gDown = false; call("ptt_release"); } });
 $("btnCam").onclick = () => call("set_camera", !camOn);
 $("btnReset").onclick = () => call("reset");
+
+// ---------- Danh bạ ----------
+function renderContacts(list) {
+  const box = $("contactList"); box.innerHTML = "";
+  if (!list || !list.length) {
+    box.innerHTML = '<div class="empty">Chưa có ai trong danh bạ.<br>Thêm người ở ô bên dưới, hoặc copy link chat rồi nói "lưu liên hệ Minh Thư".</div>';
+    return;
+  }
+  for (const c of list) {
+    const row = document.createElement("div"); row.className = "contact"; row.title = "Bấm để mở chat";
+    const ava = document.createElement("div"); ava.className = "ava"; ava.textContent = (c.name.split(" ").pop() || "?")[0].toUpperCase();
+    const info = document.createElement("div"); info.className = "info";
+    const b = document.createElement("b"); b.textContent = c.name;
+    const sp = document.createElement("span"); sp.textContent = c.url;
+    info.append(b, sp);
+    const del = document.createElement("button"); del.className = "del"; del.textContent = "🗑"; del.title = "Xóa khỏi danh bạ";
+    del.onclick = (e) => { e.stopPropagation(); api.contact_delete(c.name).then(renderContacts); };
+    row.onclick = () => { call("contact_open", c.name); closeContacts(); };
+    row.append(ava, info, del); box.appendChild(row);
+  }
+}
+function openContacts() {
+  $("contactsPanel").classList.remove("hidden"); $("cMsg").textContent = "";
+  api.contacts_list().then(renderContacts);
+  api.clipboard_chat_link().then((url) => { if (url && !$("cUrl").value) $("cUrl").value = url; });
+}
+function closeContacts() { $("contactsPanel").classList.add("hidden"); }
+$("btnContacts").onclick = openContacts;
+$("btnCloseContacts").onclick = closeContacts;
+$("btnSaveContact").onclick = () => {
+  const name = $("cName").value.trim(), url = $("cUrl").value.trim();
+  api.contact_add(name, url).then((r) => {
+    $("cMsg").textContent = r.message; $("cMsg").className = "msg" + (r.ok ? "" : " err");
+    if (r.ok) { $("cName").value = ""; $("cUrl").value = ""; renderContacts(r.contacts); }
+  });
+};
 $("btnAttach").onclick = () => call("attach");
 $("cam").onclick = () => $("cam").classList.toggle("small");
 for (const c of document.querySelectorAll(".chip[data-g]")) c.onclick = () => call("gesture", c.dataset.g);

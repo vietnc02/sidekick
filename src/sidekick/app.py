@@ -134,6 +134,54 @@ class Api:
         self._ui.page_ready.set()
         return {"push_to_talk": self._push_to_talk}
 
+    # ---------- bảng Danh bạ ----------
+    def _contacts(self) -> list[dict]:
+        if not self._core or not self._core.toolbox:
+            return []
+        book = self._core.toolbox.contacts
+        return [{"name": n, "url": book.items[n]} for n in book.names()]
+
+    def contacts_list(self):
+        return self._contacts()
+
+    def contact_add(self, name, url):
+        from .tools import CHAT_URL_RE
+
+        if not self._core or not self._core.toolbox:
+            return {"ok": False, "message": "Sidekick chưa khởi động xong, thử lại sau vài giây.", "contacts": []}
+        name, url = (name or "").strip(), (url or "").strip()
+        if not name:
+            return {"ok": False, "message": "Bạn nhập tên người đó trước nhé.", "contacts": self._contacts()}
+        if not url:
+            return {"ok": False, "message": "Bạn dán link cuộc trò chuyện vào ô Link nhé.", "contacts": self._contacts()}
+        if not url.startswith(("http", "tel:", "zalo:", "msteams:")) and CHAT_URL_RE.search(url):
+            url = "https://" + url
+        result = self._core.toolbox.run("save_contact", {"name": name, "url": url})
+        if result.ok:
+            self._ui.action(result.icon, result.summary)
+        message = result.summary if result.ok else "Link chưa đúng: hãy copy link trên thanh địa chỉ khi đang mở cuộc trò chuyện."
+        return {"ok": result.ok, "message": message, "contacts": self._contacts()}
+
+    def contact_delete(self, name):
+        if self._core and self._core.toolbox:
+            self._core.toolbox.run("delete_contact", {"name": name})
+        return self._contacts()
+
+    def contact_open(self, name):
+        if self._core and self._core.toolbox:
+            result = self._core.toolbox.run("open_chat", {"name": name})
+            self._ui.action(result.icon, result.summary)
+
+    def clipboard_chat_link(self):
+        """Nếu bạn vừa copy một link chat (Messenger, Zalo...) thì điền sẵn vào ô Link."""
+        from .tools import CHAT_URL_RE, read_clipboard
+
+        m = CHAT_URL_RE.search(read_clipboard())
+        if not m:
+            return ""
+        url = m.group(0)
+        return url if url.startswith("http") else "https://" + url
+
     def mic_click(self):
         if self._core:
             self._core.mic_click()

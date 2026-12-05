@@ -22,9 +22,17 @@ DOCUMENT_TYPES = {".pdf", ".docx", ".txt", ".md"}
 def extract_text(path: Path) -> str:
     suffix = path.suffix.lower()
     if suffix == ".pdf":
+        import io
+
         from pypdf import PdfReader
 
-        return "\n\n".join((page.extract_text() or "") for page in PdfReader(path).pages)
+        # Có file PDF bị thừa vài byte trước "%PDF" (gặp thực tế: b'\n%PDF') -> bỏ phần thừa rồi mới đọc.
+        data = path.read_bytes()
+        start = data.find(b"%PDF")
+        if start < 0:
+            raise ValueError("File không phải PDF hợp lệ.")
+        reader = PdfReader(io.BytesIO(data[start:]), strict=False)
+        return "\n\n".join((page.extract_text() or "") for page in reader.pages)
     if suffix == ".docx":
         import docx
 
@@ -98,6 +106,7 @@ class KnowledgeBase:
         self.settings = settings
         settings.db_dir.mkdir(parents=True, exist_ok=True)
         self.db = lancedb.connect(str(settings.db_dir))
+        self.last_document: str | None = None
 
     @property
     def table(self):
@@ -158,7 +167,18 @@ class KnowledgeBase:
         if not chunks:
             raise ValueError("Không đọc được chữ nào trong file (có thể là PDF dạng ảnh scan).")
         self.add_chunks(chunks)
+        self.last_document = source  # để hỏi "tài liệu này là gì" thì biết là tài liệu nào
         return dest, len(chunks)
+
+    def document_chunks(self, source: str, limit: int = 3) -> list[dict]:
+        """Các đoạn đầu của một tài liệu (dùng khi người dùng hỏi chung chung về 'tài liệu này')."""
+        table = self.table
+        if table is None:
+            return []
+        quoted = source.replace("'", "''")
+        rows = table.search().where(f"source = '{quoted}'", prefilter=True).limit(50).to_list()
+        rows.sort(key=lambda r: int(r["id"].rsplit("#", 1)[-1]) if r["id"].rsplit("#", 1)[-1].isdigit() else 0)
+        return rows[:limit]
 
     def search(self, query: str) -> list[dict]:
         table = self.table

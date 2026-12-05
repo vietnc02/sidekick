@@ -192,3 +192,36 @@ def test_app_names_heard_phonetically(monkeypatch):
         assert (kind, name) == ("app", "Microsoft Teams"), q
     assert tools.resolve_target("đít cọt")[1] == "Discord"
     assert tools.vocabulary_hint() == "Microsoft Teams, Zalo, Discord"
+
+
+def test_contact_commands_route():
+    from sidekick.tools import route_intent
+
+    for q in ["mở chat với Minh Thư", "nhắn tin cho Minh Thư nhé", "Tìm phần chat với Minh Thư trong Facebook",
+              "mở tin nhắn với Minh Thư trên messenger giúp tôi", "Sidekick ơi, mở cuộc trò chuyện với Minh Thư"]:
+        assert route_intent(q, True) == ("open_chat", {"name": "Minh Thư"}), q
+    assert route_intent("lưu liên hệ Minh Thư", True) == ("save_contact", {"name": "Minh Thư", "url": ""})
+    assert route_intent("lưu liên hệ Minh Thư https://www.facebook.com/messages/t/123", True) == (
+        "save_contact", {"name": "Minh Thư", "url": "https://www.facebook.com/messages/t/123"})
+    assert route_intent("xóa liên hệ Minh Thư", True) == ("delete_contact", {"name": "Minh Thư"})
+    assert route_intent("danh bạ có những ai", True) == ("list_contacts", {})
+    assert route_intent("Làm sao để nhắn tin cho nhiều người cùng lúc?", True) is None
+
+
+def test_contacts_fuzzy_and_clipboard(tmp_path, monkeypatch):
+    import sidekick.tools as tools
+    from sidekick.config import Settings
+
+    s = Settings()
+    s.contacts_file = tmp_path / "contacts.tsv"
+    opened = []
+    monkeypatch.setattr(tools.webbrowser, "open", lambda url: opened.append(url))
+    monkeypatch.setattr(tools, "read_clipboard", lambda: "https://www.facebook.com/messages/t/1")
+    box = tools.Toolbox(s, reminders=None)
+    r = box.run("save_contact", {"name": "minh thư", "url": ""})  # không kèm link -> lấy link vừa copy
+    assert r.ok and "Minh Thư" in r.reply
+    for heard in ["Minh Thư", "minh thu", "minh thu"]:  # nghe nhầm / không dấu vẫn khớp
+        assert box.run("open_chat", {"name": heard}).ok, heard
+    assert opened == ["https://www.facebook.com/messages/t/1"] * 3
+    assert not box.run("open_chat", {"name": "Minh Anh"}).ok  # chưa lưu -> mở Messenger và hướng dẫn
+    assert tools.Contacts(s.contacts_file).names() == ["Minh Thư"]  # đã lưu ra file

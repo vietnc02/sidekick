@@ -36,13 +36,18 @@ INTERNET_ON = (
 )
 INTERNET_OFF = ("", "- Bạn không truy cập được Internet: với tin tức, thời tiết, giá cả hay sự kiện mới, nói rõ là bạn không có thông tin cập nhật.")
 MAX_TOOL_ROUNDS = 3
-DIRECT_TOOLS = {"open_target", "play_youtube", "search_site", "set_reminder", "save_note"}
+DIRECT_TOOLS = {"open_target", "play_youtube", "search_site", "set_reminder", "save_note",
+                "open_chat", "save_contact", "delete_contact", "list_contacts"}
 
 # Câu xã giao: không cần tra kho kiến thức (tra sẽ ra tài liệu lạc đề, ví dụ "Hello" ~ "HTTP").
 SMALL_TALK = re.compile(
     r"^(hello|hi|hey|alo|xin chào|chào( bạn| sidekick)?|cảm ơn|cám ơn|thanks?( you)?|ok(e|ay)?|bạn khỏe không|"
     r"bạn (là ai|tên gì)|good (morning|afternoon|evening))\b",
     re.IGNORECASE,
+)
+
+THIS_DOCUMENT_RE = re.compile(
+    r"(?:tài liệu|file|tệp|văn bản|pdf|bài|cái này)\s*(?:này|vừa|đó|kia|mới|trên|gửi|đính kèm)", re.IGNORECASE
 )
 
 # Cắt câu tại dấu kết câu theo sau là khoảng trắng (không cắt "Node.js", "v1.2").
@@ -103,6 +108,10 @@ class Sidekick:
         m = SMALL_TALK.match(query)
         small_talk = m is not None and len(query[m.end() :].split()) <= 2
         hits = self.kb.search(retrieval_query) if self.kb and not small_talk else []
+        # "tài liệu này là gì", "file vừa gửi nói về cái gì": lấy phần đầu của tài liệu vừa đưa vào
+        if self.kb and self.kb.last_document and THIS_DOCUMENT_RE.search(retrieval_query):
+            known = {h["id"] for h in hits}
+            hits = [h for h in self.kb.document_chunks(self.kb.last_document) if h["id"] not in known] + hits
         self.last_sources = [f"{h['title']} ({h['source']})" for h in hits]
         # Thời điểm hiện tại để đặt lời nhắc đúng giờ (để ở tin nhắn người dùng, không phải system prompt,
         # nhờ vậy phần system prompt + công cụ được Ollama cache lại giữa các câu hỏi).
