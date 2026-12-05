@@ -217,6 +217,17 @@
   }
   .panel-form .msg { font-size: 12.5px; min-height: 16px; }
   .panel-form .msg.err { color: var(--danger); }
+  .sched { display: flex; align-items: center; gap: 10px; padding: 8px; border-radius: 10px; }
+  .sched:hover { background: var(--chip); }
+  .sched .when { flex: none; width: 58px; text-align: center; border-radius: 10px; padding: 4px 0; background: var(--chip); }
+  .sched .when b { display: block; font-size: 15px; }
+  .sched .when span { font-size: 11px; color: var(--muted); }
+  .sched .info { flex: 1; min-width: 0; }
+  .sched .info b { display: block; font-weight: 600; overflow-wrap: anywhere; }
+  .sched .info span { font-size: 12px; color: var(--muted); }
+  .sched .del { border: 0; background: transparent; color: var(--muted); cursor: pointer; font-size: 16px; padding: 6px; border-radius: 50%; }
+  .sched .del:hover { background: var(--chip-hover); color: var(--danger); }
+  .panel-hint { border-top: 1px solid var(--border); padding: 10px 12px 12px; font-size: 12.5px; color: var(--muted); line-height: 1.5; }
 </style>
 </head>
 <body>
@@ -228,6 +239,9 @@
   </div>
   <button class="icon-btn" id="btnContacts" title="Danh bạ chat" disabled>
     <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><circle cx="9" cy="8" r="3.5"/><path d="M2.5 20a6.5 6.5 0 0 1 13 0"/><path d="M17 4.5a3.5 3.5 0 0 1 0 7"/><path d="M19 14.5a6 6 0 0 1 3 5.5"/></svg>
+  </button>
+  <button class="icon-btn" id="btnSchedule" title="Lịch hẹn: việc đã lên lịch và lời nhắc" disabled>
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4.5" width="18" height="16.5" rx="3"/><path d="M3 9.5h18M8 2.5v4M16 2.5v4"/><path d="M12 13v3l2 1.5"/></svg>
   </button>
   <button class="icon-btn" id="btnReset" title="Chủ đề mới" disabled>
     <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 12a9 9 0 1 0 3-6.7"/><path d="M3 4v5h5"/></svg>
@@ -249,6 +263,17 @@
     <button id="btnSaveContact">Lưu vào danh bạ</button>
     <div class="msg" id="cMsg"></div>
   </div>
+</div>
+
+<div class="panel hidden" id="schedulePanel">
+  <div class="panel-head">
+    <h2>🗓️ Lịch hẹn</h2>
+    <button class="icon-btn" id="btnCloseSchedule" title="Đóng">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"><path d="M6 6l12 12M18 6L6 18"/></svg>
+    </button>
+  </div>
+  <div class="panel-body" id="scheduleList"></div>
+  <div class="panel-hint">Thêm bằng cách nói hoặc gõ: <b>"lên lịch 9h mở Zalo"</b>, <b>"sau 10 phút chụp màn hình"</b>, <b>"nhắc tôi 8 giờ tối gọi mẹ"</b>.</div>
 </div>
 
 <main id="chat">
@@ -388,7 +413,7 @@ window.ui = {
     if (state !== "loading" && !ready) {
       ready = true;
       $("avatar").classList.remove("offline");
-      for (const id of ["msg", "btnMic", "btnCam", "btnReset", "btnAttach", "btnContacts"]) $(id).disabled = false;
+      for (const id of ["msg", "btnMic", "btnCam", "btnReset", "btnAttach", "btnContacts", "btnSchedule"]) $(id).disabled = false;
       if (!pushToTalk) $("msg").focus();  // để phím G dùng được ngay
     }
   },
@@ -453,6 +478,7 @@ window.ui = {
     $("chips").classList.add("hidden");
     chat.scrollTop = 0;
   },
+  scheduleChanged() { if (!$("schedulePanel").classList.contains("hidden")) loadSchedule(); },
   info(text) { systemLine(text); },
   error(text) { systemLine("⚠️ " + text, "error"); },
   frame(dataUrl, candidate, progress) {
@@ -500,6 +526,7 @@ document.addEventListener("keydown", (e) => {
   const typing = document.activeElement && document.activeElement.tagName === "INPUT";
   if (e.key === "Escape") {
     if (!$("contactsPanel").classList.contains("hidden")) { closeContacts(); return; }
+    if (!$("schedulePanel").classList.contains("hidden")) { closeSchedule(); return; }
     if (typing) { document.activeElement.blur(); return; }
   }
   if (ready && !typing && !e.repeat && !e.ctrlKey && !e.altKey && !e.metaKey && e.key.toLowerCase() === "c") {
@@ -537,6 +564,7 @@ function renderContacts(list) {
   }
 }
 function openContacts() {
+  closeSchedule();
   $("contactsPanel").classList.remove("hidden"); $("cMsg").textContent = "";
   api.contacts_list().then(renderContacts);
   api.clipboard_chat_link().then((url) => { if (url && !$("cUrl").value) $("cUrl").value = url; });
@@ -551,6 +579,53 @@ $("btnSaveContact").onclick = () => {
     if (r.ok) { $("cName").value = ""; $("cUrl").value = ""; renderContacts(r.contacts); }
   });
 };
+// ---------- Lịch hẹn ----------
+function timeLeft(due) {
+  const min = Math.round((due - Date.now()) / 60000);
+  if (min < 1) return "sắp tới";
+  if (min < 60) return `còn ${min} phút`;
+  const h = Math.floor(min / 60), m = min % 60;
+  if (h < 24) return `còn ${h} giờ` + (m ? ` ${m} phút` : "");
+  return `còn ${Math.round(h / 24)} ngày`;
+}
+function dayLabel(due) {
+  const today = new Date(); today.setHours(0, 0, 0, 0);
+  const days = Math.round((new Date(due).setHours(0, 0, 0, 0) - today) / 86400000);
+  return days === 0 ? "hôm nay" : days === 1 ? "ngày mai" : `${String(due.getDate()).padStart(2, "0")}/${String(due.getMonth() + 1).padStart(2, "0")}`;
+}
+function renderSchedule(list) {
+  const box = $("scheduleList"); box.innerHTML = "";
+  if (!list || !list.length) {
+    box.innerHTML = '<div class="empty">Chưa có việc nào được lên lịch.</div>';
+    return;
+  }
+  for (const it of list) {
+    const due = new Date(it.due);
+    const row = document.createElement("div"); row.className = "sched";
+    const when = document.createElement("div"); when.className = "when";
+    const t = document.createElement("b"); t.textContent = due.toLocaleTimeString("vi-VN", { hour: "2-digit", minute: "2-digit" });
+    const d = document.createElement("span"); d.textContent = dayLabel(due);
+    when.append(t, d);
+    const info = document.createElement("div"); info.className = "info";
+    const b = document.createElement("b"); b.textContent = (it.action ? "▶ " : "⏰ ") + it.message;
+    const sp = document.createElement("span"); sp.textContent = (it.action ? "Tự làm" : "Nhắc") + " · " + timeLeft(due);
+    info.append(b, sp);
+    const del = document.createElement("button"); del.className = "del"; del.textContent = "🗑"; del.title = "Hủy việc này";
+    del.onclick = () => api.schedule_delete(it.id).then(renderSchedule);
+    row.append(when, info, del); box.appendChild(row);
+  }
+}
+let scheduleTimer = null;
+function loadSchedule() { api.schedule_list().then(renderSchedule); }
+function openSchedule() {
+  closeContacts();
+  $("schedulePanel").classList.remove("hidden"); loadSchedule();
+  clearInterval(scheduleTimer); scheduleTimer = setInterval(loadSchedule, 30000);  // cập nhật "còn ... phút"
+}
+function closeSchedule() { $("schedulePanel").classList.add("hidden"); clearInterval(scheduleTimer); }
+$("btnSchedule").onclick = openSchedule;
+$("btnCloseSchedule").onclick = closeSchedule;
+
 $("btnAttach").onclick = () => call("attach");
 $("cam").onclick = () => $("cam").classList.toggle("small");
 for (const c of document.querySelectorAll(".chip[data-g]")) c.onclick = () => call("gesture", c.dataset.g);

@@ -100,6 +100,9 @@ class WebUI(UI):
     def clear(self):
         self._js("clear")
 
+    def schedule_changed(self):
+        threading.Thread(target=self._js, args=("scheduleChanged",), daemon=True).start()
+
     def mic_changed(self, on):
         self._js("mic", on)
 
@@ -151,6 +154,21 @@ class Api:
 
     def contacts_list(self):
         return self._contacts()
+
+    # ---------- bảng Lịch hẹn ----------
+    def schedule_list(self):
+        """Việc đã lên lịch và lời nhắc đang chờ, sớm nhất trước."""
+        if not self._core or not self._core.reminders:
+            return []
+        return [{"id": r["id"], "message": r["message"], "due": r["due"], "action": bool(r.get("action"))}
+                for r in self._core.reminders.pending()]
+
+    def schedule_delete(self, item_id):
+        if self._core and self._core.reminders:
+            removed = self._core.reminders.cancel_id(item_id)
+            if removed:
+                self._ui.action("🗑️", f"Đã hủy: {removed['message']}")
+        return self.schedule_list()
 
     def contact_add(self, name, url):
         from .tools import CHAT_URL_RE

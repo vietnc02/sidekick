@@ -99,7 +99,7 @@ Cứ nói tự nhiên hoặc nhắn tin:
 | Ví dụ | Sidekick làm gì |
 |---|---|
 | "Nhắc mình họp lúc 3 giờ chiều", "hẹn giờ 25 phút" | ⏰ Đặt lời nhắc (lưu ở `data/reminders.json`, còn nguyên khi tắt mở lại). Tới giờ: kêu "ting", hiện thẻ nhắc và đọc to |
-| "Mình đang có lời nhắc nào?", "hủy nhắc họp" | Xem / hủy lời nhắc |
+| "Xem lịch hẹn", "mình có lịch gì không", "hủy nhắc họp" | 🗓️ Xem / hủy việc đã lên lịch và lời nhắc. Hoặc bấm nút 🗓️ trên cùng cửa sổ: bảng Lịch hẹn liệt kê giờ chạy, còn bao lâu, bấm 🗑 để hủy |
 | "Mở VS Code", "mở Zalo", "mở máy tính" | 🚀 Mở ứng dụng có trong Start Menu |
 | "Mở YouTube", "mở github.com" | 🌐 Mở trang web |
 | "Mở thư mục Downloads" | 📂 Mở thư mục |
@@ -110,6 +110,7 @@ Cứ nói tự nhiên hoặc nhắn tin:
 | "Tăng/giảm âm lượng", "âm lượng 50%", "tắt tiếng" | 🔊 Chỉnh âm lượng máy |
 | "Chụp màn hình", "khóa máy" | 📸 Lưu ảnh vào Ảnh/Screenshots · 🔒 khóa máy |
 | "Tắt máy sau 30 phút", "khởi động lại máy", "hủy tắt máy" | ⏻ Hẹn giờ tắt/khởi động lại (luôn chừa ít nhất 1 phút để kịp hủy) |
+| "Lên lịch 11h45 mở YouTube tìm bomman", "mở Zalo lúc 9 giờ", "sau 10 phút chụp màn hình" | 🗓️ Hẹn giờ để Sidekick tự làm việc đó (mở app/web, tìm kiếm, phát nhạc, âm lượng, chụp màn hình, khóa máy). Xem/hủy như lời nhắc. Sidekick phải đang chạy lúc tới giờ |
 | "Sửa từ đét lai thành deadline", "dạy từ chiu là chill" | 🧠 Dạy Sidekick nghe đúng một từ nó hay nghe nhầm (lưu ở `data/learned_words.tsv`) |
 | "Mở chat với Minh Thư", "nhắn tin cho Minh Thư" | 💬 Mở thẳng cuộc trò chuyện (Messenger, Zalo web, Teams...) từ danh bạ |
 | Copy link cuộc trò chuyện rồi nói "lưu liên hệ Minh Thư" | 📇 Lưu vào danh bạ `data/contacts.tsv` (một lần cho mỗi người) |

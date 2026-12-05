@@ -47,9 +47,10 @@ class ToolResult:
 class Reminders:
     """Danh sách lời nhắc lưu ở data/reminders.json, có luồng nền kiểm tra mỗi giây."""
 
-    def __init__(self, path: Path, on_due: Callable[[dict], None]):
+    def __init__(self, path: Path, on_due: Callable[[dict], None], on_change: Callable[[], None] | None = None):
         self.path = path
         self.on_due = on_due
+        self.on_change = on_change or (lambda: None)  # danh sách thay đổi (để bảng Lịch hẹn cập nhật)
         self._lock = threading.Lock()
         self.items: list[dict] = []
         if path.exists():
@@ -62,12 +63,15 @@ class Reminders:
         self.path.parent.mkdir(parents=True, exist_ok=True)
         self.path.write_text(json.dumps(self.items, ensure_ascii=False, indent=1), encoding="utf-8")
 
-    def add(self, message: str, due: datetime) -> dict:
+    def add(self, message: str, due: datetime, action: str | None = None) -> dict:
         item = {"id": uuid.uuid4().hex[:6], "message": message, "due": due.isoformat(timespec="seconds")}
+        if action:
+            item["action"] = action  # lệnh hẹn giờ: tới giờ Sidekick tự làm (vd "mở YouTube tìm bomman")
         with self._lock:
             self.items.append(item)
             self.items.sort(key=lambda r: r["due"])
             self._save()
+        self.on_change()
         return item
 
     def pending(self) -> list[dict]:
@@ -81,7 +85,19 @@ class Reminders:
             removed = [r for r in self.items if everything or kw in r["message"].lower()]
             self.items = [r for r in self.items if r not in removed]
             self._save()
+        if removed:
+            self.on_change()
         return removed
+
+    def cancel_id(self, item_id: str) -> dict | None:
+        with self._lock:
+            found = next((r for r in self.items if r["id"] == item_id), None)
+            if found:
+                self.items.remove(found)
+                self._save()
+        if found:
+            self.on_change()
+        return found
 
     def start(self, stop: threading.Event) -> None:
         def loop():
@@ -92,6 +108,8 @@ class Reminders:
                     if due:
                         self.items = [r for r in self.items if r not in due]
                         self._save()
+                if due:
+                    self.on_change()
                 for r in due:
                     self.on_due(r)
 
@@ -158,13 +176,15 @@ def _num(s: str) -> float:
     return VI_NUMBERS[s] if s in VI_NUMBERS else float(s.replace(",", "."))
 
 
+CLOCK_RE = re.compile(
+    r"(?P<h>\d{1,2})\s*(?:giờ|h|:)\s*(?P<m>\d{1,2}|rưỡi)?\s*(?:phút)?\s*"
+    r"(?P<part>sáng|trưa|chiều|tối|đêm)?\s*(?P<day>mai|ngày mai)?"
+)
+
+
 def parse_vi_clock(text: str) -> datetime | None:
     """'8 giờ tối', '3 giờ rưỡi chiều', '7h30 sáng mai', '15:30' -> thời điểm sắp tới gần nhất."""
-    m = re.search(
-        r"(?P<h>\d{1,2})\s*(?:giờ|h|:)\s*(?P<m>\d{1,2}|rưỡi)?\s*(?:phút)?\s*"
-        r"(?P<part>sáng|trưa|chiều|tối|đêm)?\s*(?P<day>mai|ngày mai)?",
-        text.lower(),
-    )
+    m = CLOCK_RE.search(text.lower())
     if not m:
         return None
     hour = int(m.group("h"))
@@ -188,6 +208,9 @@ def parse_vi_clock(text: str) -> datetime | None:
             due += timedelta(hours=12)
         else:
             due += timedelta(days=1)
+    # "12h17" lúc 00:14 là 00:17 (3 phút nữa), không phải 12:17 trưa
+    if not part and not m.group("day") and hour == 12 and due - timedelta(hours=12) > now:
+        due -= timedelta(hours=12)
     return due
 
 
@@ -492,8 +515,29 @@ SITE_SEARCH_RES = [
     # trên YouTube tìm X
     re.compile(rf"{_ON}\s+(?P<site>{_SITE})(?!\w)\s+{_FIND}{_ME_}\s+(?:về\s+)?(?P<q>.+)", re.IGNORECASE),
     # mở YouTube (rồi/và) tìm X
-    re.compile(rf"(?<!\w)(?:mở|vào|bật)\s+(?P<site>{_SITE})(?!\w)(?:\s+(?:rồi|và|để))?\s+{_FIND}{_ME_}\s+(?P<q>.+)", re.IGNORECASE),
+    re.compile(rf"(?<!\w)(?:mở|vào|bật|lên)\s+(?P<site>{_SITE})(?!\w)(?:\s+(?:rồi|và|để))?\s+{_FIND}{_ME_}\s+(?P<q>.+)", re.IGNORECASE),
 ]
+
+
+# "tìm bomman trên thanh công cụ tìm kiếm": phần chỉ chỗ gõ, không thuộc từ khóa
+SEARCH_BAR_RE = re.compile(
+    r"\s*(?:(?:trên|ở|trong|vào|tại)\s+)?(?:thanh|ô|khung|mục|hộp)(?:\s+công cụ)?\s+(?:tìm kiếm|tìm|search)(?:\s+(?:của\s+)?(?:nó|youtube|google|trang))?",
+    re.IGNORECASE,
+)
+
+
+OPEN_ON_YOUTUBE_RE = re.compile(
+    rf"(?<!\w)(?:mở|vào|bật|lên)\s+(?:youtube|yt|du tốp|diu tốp)(?!\w)(?:\s+(?:rồi|và|để))?\s+"
+    rf"(?:mở|xem|phát|bật|nghe|coi|chơi|play){_ME_}\s+(?:video\s+|bài\s+|clip\s+)?(?P<q>.+)$",
+    re.IGNORECASE,
+)
+
+PLAY_FIRST_RE = re.compile(
+    r"\s+(?:và|rồi|xong)\s+(?:mở|phát|bật|xem|chạy|chọn|bấm vào|play)\s+"
+    r"(?:(?:1|một)\s+(?:video|bài|clip|cái)(?:\s+(?:bất kỳ|đầu tiên|nào đó|nào))?|(?:video|bài|clip|cái|kết quả)\s+đầu tiên|luôn|lên)"
+    r"(?:\s+(?:đi|nhé|nha|lên|cho\s+(?:tôi|mình)|giúp\s+(?:tôi|mình)))*$",
+    re.IGNORECASE,
+)
 
 
 def find_site_search(text: str) -> tuple[str, str] | None:
@@ -502,7 +546,9 @@ def find_site_search(text: str) -> tuple[str, str] | None:
         if m := pattern.search(text):
             site = m.group("site").lower()
             site = SEARCH_SITE_ALIASES.get(site, site)
-            query = MEDIA_TAIL_RE.sub("", m.group("q")).strip(" ,.")
+            query = SEARCH_BAR_RE.sub("", m.group("q")).replace('"', " ").replace("“", " ").replace("”", " ").replace("'", " ")
+            query = re.sub(r"\s+", " ", query)
+            query = MEDIA_TAIL_RE.sub("", query).strip(" ,.")
             query = re.sub(r"^(?:về|xem|kiếm)\s+", "", query, flags=re.IGNORECASE)
             if query and not all(w in FILLER_WORDS for w in query.lower().split()):
                 return site, query
@@ -777,6 +823,12 @@ def route_intent(text: str, allow_internet: bool) -> tuple[str, dict] | None:
 
 
 def _route(t: str, allow_internet: bool) -> tuple[str, dict] | None:
+    # "xem lịch hẹn", "mình có lịch gì không", "danh sách công việc đã lên lịch"
+    if LIST_SCHEDULE_RE.search(t):
+        return "list_reminders", {}
+    # Hẹn giờ làm một việc: "lên lịch 11h45 mở YouTube tìm bomman", "mở Zalo lúc 9 giờ"
+    if found := find_schedule_command(t, allow_internet):
+        return found
     # Dạy từ mới cho nhận dạng giọng nói
     if found := find_learn_command(t):
         return found
@@ -787,6 +839,18 @@ def _route(t: str, allow_internet: bool) -> tuple[str, dict] | None:
     # Danh bạ chat: "mở chat với Minh Thư", "lưu liên hệ Minh Thư" (trước tìm kiếm: "tìm chat với X trên Facebook" là mở chat)
     if found := find_contact_command(t):
         return found
+
+    # "lên YouTube mở/xem/phát cs2 major": phát luôn video đầu tiên khớp từ khóa
+    if m := OPEN_ON_YOUTUBE_RE.search(t):
+        query = re.sub(r"\s+", " ", m.group("q").replace('"', " ").replace("'", " ")).strip(" .,!?")
+        if query and not re.fullmatch(r"(?:lên|ra|đi|nhé|nha|giúp\s+\w+|cho\s+\w+)", query):
+            return "play_youtube", {"query": query}
+
+    # "tìm bomman trên YouTube và mở 1 video": tìm rồi phát luôn video đầu tiên
+    if m := PLAY_FIRST_RE.search(t):
+        found = find_site_search(t[: m.start()])
+        if found and found[0] == "youtube":
+            return "play_youtube", {"query": found[1]}
 
     # Tìm kiếm ngay trên một trang cụ thể (YouTube, Google, Shopee...)
     if found := find_site_search(t):
@@ -801,7 +865,10 @@ def _route(t: str, allow_internet: bool) -> tuple[str, dict] | None:
                                 "in_minutes": _minutes(m.group(2), m.group("unit"))}
     for pattern in (REMIND_AT_RE, REMIND_AT_FIRST_RE):
         if (m := pattern.match(t)) and (due := parse_vi_clock(m.group("time"))):
-            return "set_reminder", {"message": _clean_msg(m.group("msg")), "at_time": due.strftime("%Y-%m-%d %H:%M")}
+            # "nhắc tôi lúc 8 giờ tối gọi mẹ": phần sau giờ cũng là nội dung nhắc
+            clock = CLOCK_RE.search(m.group("time").lower())
+            after = m.group("time")[clock.end():] if clock else ""
+            return "set_reminder", {"message": _clean_msg(m.group("msg"), after), "at_time": due.strftime("%Y-%m-%d %H:%M")}
 
     # Phát bài hát / video trên YouTube
     if query := find_youtube_query(t):
@@ -824,6 +891,78 @@ def _route(t: str, allow_internet: bool) -> tuple[str, dict] | None:
                 return "web_search", {"query": query}
         if REALTIME_RE.search(t):
             return "web_search", {"query": t}
+    return None
+
+
+# ---------------------------------------------------------------- hẹn giờ làm việc
+LIST_SCHEDULE_RE = re.compile(
+    r"^(?:(?:cho\s+(?:tôi|mình|tớ)\s+)?(?:xem|mở|liệt kê|đọc)\s+)?(?:danh sách\s+)?(?:các\s+|những\s+)?"
+    r"(?:lịch hẹn|lịch|lời nhắc|nhắc nhở|(?:công\s+)?việc\s+(?:đã\s+)?(?:lên lịch|hẹn giờ|hẹn|đặt lịch))"
+    r"(?:\s+(?:của\s+)?(?:tôi|mình|tớ))?(?:\s+(?:đâu|nào|gì|đi|nhé))*$"
+    r"|^(?:tôi|mình|tớ)?\s*(?:có|đang có)\s+(?:lịch(?:\s+hẹn)?|lời nhắc|việc)\s+(?:gì|nào)(?:\s+(?:không|chưa|nữa))?$",
+    re.IGNORECASE,
+)
+# Việc làm được khi tới giờ mà không cần hỏi lại người dùng (tắt máy đã có hẹn giờ riêng của Windows).
+SCHEDULABLE = {"open_target", "play_youtube", "search_site", "media", "volume", "screenshot", "lock_screen", "open_chat"}
+_ACT = (r"(?:mở|bật|tắt|tìm|phát|chơi|nghe|xem|vào|lên|chạy|khóa|chụp|tăng|giảm|dừng|qua|chuyển|"
+        r"play|open|search)")
+_WHEN = r"(?:vào|lúc|đến|tới|khoảng)"
+_SCHEDULE = r"(?:lên lịch|đặt lịch|lập lịch|hẹn giờ|hẹn|đặt giờ)"
+SCHEDULE_RES = [
+    # lên lịch (cho tôi) (vào) 11h45 (thì/để) mở YouTube ...
+    re.compile(rf"^(?:hãy\s+)?{_SCHEDULE}{_ME}\s+(?:{_WHEN}\s+)?(?P<time>.+?)\s+(?:thì\s+|để\s+|sẽ\s+)?(?P<cmd>{_ACT}\s.+)$", re.IGNORECASE),
+    # lên lịch mở YouTube vào 11h45
+    re.compile(rf"^(?:hãy\s+)?{_SCHEDULE}{_ME}\s+(?:để\s+)?(?P<cmd>{_ACT}\s.+?)\s+(?:{_WHEN}\s+)?(?P<time>\S+.*)$", re.IGNORECASE),
+    # 23h57 (thì) lên YouTube ... : giờ trơn ở đầu câu, không có "lúc"
+    re.compile(rf"^(?P<time>\d{{1,2}}\s*(?:h|giờ|:)\s*(?:\d{{1,2}}|rưỡi)?(?:\s*phút)?(?:\s*(?:sáng|trưa|chiều|tối|đêm))?(?:\s*(?:nay|mai))?)"
+               rf"\s*[,.]?\s+(?:thì\s+|hãy\s+)?(?P<cmd>{_ACT}\s.+)$", re.IGNORECASE),
+    # lúc 11h45 (thì) mở YouTube ... / sau 10 phút (thì) chụp màn hình
+    re.compile(rf"^(?P<time>(?:{_WHEN}|sau|trong)\s+.+?)\s+(?:thì\s+|hãy\s+)?(?P<cmd>{_ACT}\s.+)$", re.IGNORECASE),
+    # 10 phút nữa (thì) chụp màn hình
+    re.compile(rf"^(?P<time>{_NUM}\s*{_UNIT}\s+nữa)\s*[,.]?\s+(?:thì\s+|hãy\s+)?(?P<cmd>{_ACT}\s.+)$", re.IGNORECASE),
+    # mở Zalo lúc 9 giờ / chụp màn hình sau 10 phút (nữa)
+    re.compile(rf"^(?P<cmd>{_ACT}\s.+?)\s+(?P<time>(?:{_WHEN}|sau)\s+.+)$", re.IGNORECASE),
+]
+# Khoảng thời gian phải có "sau/trong" hoặc "nữa": "9 giờ" là 9 giờ đúng, "9 giờ nữa"/"sau 9 tiếng" mới là khoảng
+_RELATIVE_RE = re.compile(rf"^(?P<pre>(?:sau|trong)\s+)?{_NUM}\s*{_UNIT}(?P<post>\s+nữa)?$", re.IGNORECASE)
+
+
+def parse_when(text: str) -> datetime | None:
+    """'11h45', '8 giờ tối mai', 'sau 10 phút', '2 tiếng nữa' -> thời điểm; không phải thời gian -> None."""
+    text = re.sub(rf"^{_WHEN}\s+", "", text.strip(" ,."), flags=re.IGNORECASE)
+    text = re.sub(r"\s+(?:nhé|nha|nhá|đi|nữa nhé)$", "", text, flags=re.IGNORECASE)
+    if (m := _RELATIVE_RE.match(text)) and (m.group("pre") or m.group("post")):
+        return datetime.now() + timedelta(minutes=_minutes(m.group(2), m.group("unit")))
+    # Chỉ nhận khi cả cụm là giờ giấc ("11h45 tối"), không nhận "8 giờ" lẫn trong câu dài
+    if re.fullmatch(r"\d{1,2}\s*(?:giờ|h|:)\s*(?:\d{1,2}|rưỡi)?\s*(?:phút)?\s*(?:sáng|trưa|chiều|tối|đêm)?\s*(?:mai|ngày mai)?"
+                    r"(?:\s+(?:sáng|trưa|chiều|tối|đêm)\s*(?:nay|mai)?)?", text, re.IGNORECASE):
+        return parse_vi_clock(text)
+    return None
+
+
+def describe_action(name: str, args: dict, fallback: str) -> str:
+    if name == "search_site":
+        return f"tìm {args['query']} trên {SITE_NAMES.get(args['site'], args['site'])}"
+    if name == "play_youtube":
+        return f"phát {args['query']} trên YouTube"
+    if name == "open_target":
+        found = resolve_target(args["target"])
+        return f"mở {found[1] if found else args['target']}"
+    if name == "open_chat":
+        return f"mở chat với {args.get('name', '')}".strip()
+    return fallback[:1].lower() + fallback[1:]
+
+
+def find_schedule_command(t: str, allow_internet: bool) -> tuple[str, dict] | None:
+    for pattern in SCHEDULE_RES:
+        m = pattern.match(t)
+        if not m or not (due := parse_when(m.group("time"))):
+            continue
+        command = m.group("cmd").strip(" ,.")
+        routed = _route(command, allow_internet)
+        if routed is None or routed[0] not in SCHEDULABLE:
+            continue
+        return "schedule_action", {"command": command, "at_time": due.strftime("%Y-%m-%d %H:%M")}
     return None
 
 
@@ -909,6 +1048,7 @@ class Toolbox:
     INTERNAL = {
         "open_target", "play_youtube", "search_site", "open_chat", "save_contact", "delete_contact", "list_contacts",
         "compose_message", "media", "volume", "screenshot", "lock_screen", "power", "cancel_power", "learn_word",
+        "schedule_action",
     }
 
     # --- điều khiển máy & nhạc/video
@@ -1107,6 +1247,25 @@ class Toolbox:
             reply = f"Được, {spoken} mình sẽ nhắc bạn: {message}."
         return ToolResult(f"Đã đặt nhắc lúc {when} ({spoken}): {message}", "⏰", f"Sẽ nhắc lúc {when}: {message}", reply)
 
+    def _t_schedule_action(self, command: str, at_time: str) -> ToolResult:
+        routed = route_intent(command, self.settings.allow_internet)
+        if routed is None or routed[0] not in SCHEDULABLE:
+            return ToolResult(f"Không hẹn giờ được lệnh '{command}'.", "⚠️", "Không hẹn giờ được lệnh này",
+                              reply="Việc này mình chưa hẹn giờ làm tự động được.", ok=False)
+        due = parse_due(None, at_time)
+        what = describe_action(*routed, command)
+        self.reminders.add(what[:1].upper() + what[1:], due, action=command)
+        spoken = fmt_spoken(due)
+        return ToolResult(f"Đã hẹn lúc {fmt_due(due)} sẽ {what}.", "🗓️", f"Hẹn {fmt_due(due)}: {what}",
+                          reply=f"Được, {spoken} mình sẽ {what}.")
+
+    def run_scheduled(self, item: dict) -> ToolResult:
+        """Tới giờ của một lệnh đã hẹn: chạy lệnh đó."""
+        routed = route_intent(item["action"], self.settings.allow_internet)
+        if routed is None or routed[0] not in SCHEDULABLE:
+            return ToolResult(f"Không chạy được lệnh đã hẹn: {item['action']}", "⚠️", "Không chạy được lệnh đã hẹn", ok=False)
+        return self.run(*routed)
+
     # --- mở (lệnh trực tiếp)
     def _t_open_target(self, target: str) -> ToolResult:
         found = resolve_target(target)
@@ -1125,9 +1284,14 @@ class Toolbox:
     def _t_list_reminders(self) -> ToolResult:
         items = self.reminders.pending()
         if not items:
-            return ToolResult("Không có lời nhắc nào đang chờ.", "⏰", "Không có lời nhắc nào")
+            return ToolResult("Không có lời nhắc nào đang chờ.", "🗓️", "Lịch hẹn đang trống",
+                              reply="Lịch của bạn đang trống, chưa có việc nào được hẹn.")
         lines = [f"{fmt_due(datetime.fromisoformat(r['due']))}: {r['message']}" for r in items]
-        return ToolResult("Các lời nhắc đang chờ: " + "; ".join(lines), "⏰", f"{len(items)} lời nhắc đang chờ")
+        spoken = "; ".join(f"{fmt_spoken(datetime.fromisoformat(r['due']))} {r['message'][:1].lower() + r['message'][1:]}"
+                           for r in items[:5])
+        more = f", và {len(items) - 5} việc nữa" if len(items) > 5 else ""
+        return ToolResult("Các lời nhắc đang chờ: " + "; ".join(lines), "🗓️", f"{len(items)} việc trong lịch hẹn",
+                          reply=f"Bạn có {len(items)} việc trong lịch: {spoken}{more}. Bấm nút lịch ở trên để xem hoặc xóa.")
 
     def _t_cancel_reminder(self, keyword: str = "") -> ToolResult:
         removed = self.reminders.cancel(keyword)
@@ -1145,6 +1309,10 @@ class Toolbox:
         return ToolResult(f"Đã mở {found.name}.", "🚀", f"Đã mở {found.name}")
 
     def _t_open_website(self, site: str) -> ToolResult:
+        # Mô hình hay tự bịa link video (từng mở nhầm video Rick Astley thay vì video người dùng muốn): không mở.
+        if re.search(r"youtube\.com/(?:watch|shorts/)|youtu\.be/", site, re.IGNORECASE):
+            hint = 'Mình không chắc link video đó. Bạn nói "lên YouTube mở <tên video>" để mình tìm đúng video nhé.'
+            return ToolResult("Không mở link video tự đoán. " + hint, "⚠️", "Không mở link video đoán bừa", reply=hint, ok=False)
         key = site.lower().strip()
         url = SITES.get(key)
         if url is None:

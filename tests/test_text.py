@@ -320,3 +320,111 @@ def test_learn_word_command(tmp_path):
     assert changed == [1, 1]
     fixer = TermFixer(tmp_path / "none.tsv", settings.learned_words_file)
     assert fixer.apply("cô ấy xờ lây quá") == "cô ấy Slay quá"
+
+
+def test_scheduled_actions_route():
+    from sidekick.tools import route_intent
+
+    name, args = route_intent("lên lịch cho tôi vào 11h45 mở youtube tìm bomman trên thanh công cụ tìm kiếm", True)
+    assert name == "schedule_action" and args["command"].startswith("mở youtube tìm bomman")
+    assert route_intent("mở zalo lúc 9h", True)[0] == "schedule_action"
+    assert route_intent("sau 10 phút chụp màn hình", True)[0] == "schedule_action"
+    # Không phải hẹn giờ làm việc
+    assert route_intent("tắt máy sau 30 phút", True)[0] == "power"
+    assert route_intent("hẹn giờ 10 phút", True)[0] == "set_reminder"
+    assert route_intent("lúc 8 giờ tối mình đi ăn", True) is None
+    assert route_intent("tìm lịch thi đấu lúc 8 giờ tối trên google", True)[0] == "search_site"
+
+
+def test_search_bar_words_removed_from_query():
+    from sidekick.tools import route_intent
+
+    assert route_intent("mở youtube tìm bomman trên thanh công cụ tìm kiếm", True) == (
+        "search_site", {"site": "youtube", "query": "bomman"})
+    assert route_intent("tìm sơn tùng trên youtube ở ô tìm kiếm", True)[1]["query"] == "sơn tùng"
+
+
+def test_reminder_text_after_time_kept():
+    from sidekick.tools import route_intent
+
+    assert route_intent("nhắc tôi lúc 8 giờ tối gọi mẹ", True)[1]["message"] == "Gọi mẹ"
+
+
+def test_schedule_action_stores_and_runs(tmp_path):
+    from sidekick.config import Settings
+    from sidekick.tools import Reminders, ToolResult, Toolbox
+
+    settings = Settings(reminders_file=tmp_path / "r.json", contacts_file=tmp_path / "c.tsv",
+                        learned_words_file=tmp_path / "l.tsv")
+    box = Toolbox(settings, Reminders(settings.reminders_file, on_due=lambda *a: None))
+    result = box.run("schedule_action", {"command": "mở youtube tìm bomman", "at_time": "2099-01-01 23:45"})
+    assert result.ok and "tìm bomman trên YouTube" in result.reply
+    [item] = box.reminders.pending()
+    assert item["action"] == "mở youtube tìm bomman" and item["message"] == "Tìm bomman trên YouTube"
+
+    ran = []
+    box.run = lambda name, args: ran.append((name, args)) or ToolResult("ok", "🔎", "ok")
+    box.run_scheduled(item)
+    assert ran == [("search_site", {"site": "youtube", "query": "bomman"})]
+
+
+def test_list_schedule_command_and_cancel_by_id(tmp_path):
+    from sidekick.config import Settings
+    from sidekick.tools import Reminders, Toolbox, route_intent
+
+    for t in ["xem lịch hẹn", "mình có lịch gì không", "danh sách công việc đã lên lịch"]:
+        assert route_intent(t, True) == ("list_reminders", {})
+    assert route_intent("lịch thi đấu bóng đá hôm nay", True)[0] != "list_reminders"
+
+    changes = []
+    settings = Settings(reminders_file=tmp_path / "r.json", contacts_file=tmp_path / "c.tsv")
+    box = Toolbox(settings, Reminders(settings.reminders_file, on_due=lambda *a: None, on_change=lambda: changes.append(1)))
+    assert "trống" in box.run("list_reminders", {}).reply
+    box.run("schedule_action", {"command": "mở youtube tìm bomman", "at_time": "2099-01-01 23:45"})
+    assert "1 việc" in box.run("list_reminders", {}).reply
+    item_id = box.reminders.pending()[0]["id"]
+    assert box.reminders.cancel_id(item_id)["message"] == "Tìm bomman trên YouTube"
+    assert box.reminders.pending() == [] and len(changes) == 2
+
+
+def test_schedule_with_len_youtube_and_play_first_video():
+    from sidekick.tools import route_intent
+
+    name, args = route_intent('lên lịch đến 23h52 lên youtube tìm "bomman" và mở 1 video', True)
+    assert name == "schedule_action" and route_intent(args["command"], True) == ("play_youtube", {"query": "bomman"})
+    assert route_intent("lên YouTube tìm 'bomman' và mở 1 video", True) == ("play_youtube", {"query": "bomman"})
+    assert route_intent("lên youtube tìm bomman", True) == ("search_site", {"site": "youtube", "query": "bomman"})
+
+
+def test_schedule_bare_time_and_durations():
+    from sidekick.tools import parse_when, route_intent
+
+    assert route_intent('23h57 lên youtube tìm "bomman" và mở video đầu tiên', True)[0] == "schedule_action"
+    assert route_intent("10 phút nữa chụp màn hình", True)[0] == "schedule_action"
+    # "9 giờ" là 9 giờ đúng, không phải 9 tiếng nữa
+    when = parse_when("9 giờ")
+    assert (when.hour, when.minute) == (9, 0)
+    assert route_intent("3 người mở cửa", True) is None
+
+
+def test_open_on_youtube_and_midnight_twelve(monkeypatch):
+    from datetime import datetime as real_dt
+
+    import sidekick.tools as tools
+    from sidekick.tools import route_intent
+
+    assert route_intent("lên youtube mở cs2 major singapore", True) == ("play_youtube", {"query": "cs2 major singapore"})
+    name, args = route_intent("12h17 lên youtube mở cs2 major singapore", True)
+    assert name == "schedule_action" and args["command"] == "lên youtube mở cs2 major singapore"
+
+    class FakeNow(real_dt):
+        @classmethod
+        def now(cls, tz=None):
+            return real_dt(2026, 12, 6, 0, 14)
+    monkeypatch.setattr(tools, "datetime", FakeNow)
+    assert tools.parse_vi_clock("12h17") == real_dt(2026, 12, 6, 0, 17)
+    assert tools.parse_vi_clock("12h trưa") == real_dt(2026, 12, 6, 12, 0)
+
+    # link video do mô hình tự bịa không được mở
+    box = tools.Toolbox.__new__(tools.Toolbox)
+    assert not box._t_open_website("https://www.youtube.com/watch?v=dQw4w9WgXcQ").ok

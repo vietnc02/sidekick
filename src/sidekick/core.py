@@ -37,6 +37,7 @@ class UI:
     def reminder(self, text: str) -> None: ...  # tới giờ nhắc
     def info(self, text: str) -> None: ...
     def clear(self) -> None: ...  # xóa các tin nhắn đang hiện (làm mới / chủ đề mới)
+    def schedule_changed(self) -> None: ...  # lịch hẹn / lời nhắc vừa thêm, xóa hoặc chạy xong
     def error(self, text: str) -> None: ...
     def frame(self, image_bgr, candidate: str | None, progress: float) -> None: ...
     def mic_changed(self, on: bool) -> None: ...
@@ -94,7 +95,8 @@ class Core:
         s = self.settings
         self._set_status("loading", "Đang mở kho kiến thức...")
         self.kb = kb = KnowledgeBase(s)
-        self.reminders = Reminders(s.reminders_file, on_due=lambda r: self.events.put(("reminder", r)))
+        self.reminders = Reminders(s.reminders_file, on_due=lambda r: self.events.put(("reminder", r)),
+                                   on_change=self.ui.schedule_changed)
         self.toolbox = Toolbox(s, self.reminders, kb, on_contacts_changed=self._refresh_vocabulary,
                                on_words_changed=self._on_words_learned)
         self.agent = Sidekick(s, kb, self.toolbox)
@@ -485,7 +487,14 @@ class Core:
                 if kind == "reset":
                     self._reset()
                 if kind == "reminder":
-                    message = event[1]["message"]
+                    item = event[1]
+                    message = item["message"]
+                    if item.get("action"):  # lệnh đã hẹn giờ: tự làm luôn
+                        self.ui.reminder(f"Đến giờ hẹn: {message}")
+                        result = self.toolbox.run_scheduled(item)
+                        self.ui.action(result.icon, result.summary)
+                        print(f"[hẹn] {item['action']} -> {result.summary}")
+                        continue
                     self.ui.reminder(message)
                     self._speak_line(f"Nhắc bạn nè: {message}")
         except KeyboardInterrupt:
