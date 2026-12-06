@@ -53,6 +53,12 @@ SMALL_TALK = re.compile(
 THIS_DOCUMENT_RE = re.compile(
     r"(?:tài liệu|file|tệp|văn bản|pdf|bài|cái này)\s*(?:này|vừa|đó|kia|mới|trên|gửi|đính kèm)", re.IGNORECASE
 )
+# Câu hỏi nhắc tới tài liệu: "trong file có nói...", "theo tài liệu...", "CV của mình ghi gì"
+DOCUMENT_QUESTION_RE = re.compile(
+    r"(?<!\w)(?:tài liệu|file|tệp|văn bản|pdf|docx?|word|cv|hồ sơ|báo cáo|giáo trình|slide|hợp đồng|"
+    r"trong đó|theo (?:đó|tài liệu|file))(?!\w)",
+    re.IGNORECASE,
+)
 
 # Qwen đôi khi trượt sang tiếng Trung giữa câu: phát hiện chữ Hán/Nhật/Hàn và dấu câu toàn khổ.
 CJK_RE = re.compile(r"[　-ヿ㐀-䶿一-鿿가-힯＀-￯]")
@@ -122,11 +128,16 @@ class Sidekick:
         query = retrieval_query.strip(" ,.!?")
         m = SMALL_TALK.match(query)
         small_talk = m is not None and len(query[m.end() :].split()) <= 2
-        hits = self.kb.search(retrieval_query) if self.kb and not small_talk else []
-        # "tài liệu này là gì", "file vừa gửi nói về cái gì": lấy phần đầu của tài liệu vừa đưa vào
-        if self.kb and self.kb.last_document and THIS_DOCUMENT_RE.search(retrieval_query):
-            known = {h["id"] for h in hits}
-            hits = [h for h in self.kb.document_chunks(self.kb.last_document) if h["id"] not in known] + hits
+        hits: list[dict] = []
+        if self.kb and not small_talk:
+            focus_doc = self.kb.focus_document
+            if self.kb.last_document and THIS_DOCUMENT_RE.search(retrieval_query):
+                # "tài liệu này là gì", "file vừa gửi nói về cái gì": phần đầu của tài liệu vừa đưa vào
+                hits = self.kb.document_chunks(focus_doc or self.kb.last_document)
+            elif focus_doc:  # vừa gửi file: hỏi gì cũng tra trong file đó trước
+                hits = self.kb.search(retrieval_query, focus=True, source=focus_doc) or self.kb.search(retrieval_query)
+            else:
+                hits = self.kb.search(retrieval_query, focus=bool(DOCUMENT_QUESTION_RE.search(retrieval_query)))
         self.last_sources = [f"{h['title']} ({h['source']})" for h in hits]
         # Thời điểm hiện tại để đặt lời nhắc đúng giờ (để ở tin nhắn người dùng, không phải system prompt,
         # nhờ vậy phần system prompt + công cụ được Ollama cache lại giữa các câu hỏi).
@@ -136,7 +147,10 @@ class Sidekick:
         if not hits:
             return question + note
         context = "\n\n".join(f"[{h['title']}]\n{h['text']}" for h in hits)
-        return f"TÀI LIỆU THAM KHẢO:\n{context}\n\nCÂU HỎI: {question}{note}"
+        rule = ("(Nếu câu hỏi là về tài liệu: trả lời dựa trên các đoạn trên, nêu đúng tên, số liệu, ngày tháng như trong tài liệu; "
+                "tài liệu không nói tới thì nói rõ là tài liệu không đề cập, không được đoán. "
+                "Nếu câu hỏi không liên quan thì bỏ qua tài liệu và không nhắc tới nó.)")
+        return f"TÀI LIỆU THAM KHẢO:\n{context}\n\n{rule}\n\nCÂU HỎI: {question}{note}"
 
     def ask(self, question: str, follow_up: bool = False) -> Iterator[str | ToolResult]:
         """Trả về từng câu ngay khi sinh xong, xen kẽ ToolResult khi Sidekick dùng công cụ.
@@ -150,11 +164,14 @@ class Sidekick:
             *self.history,
             {"role": "user", "content": self._build_user_message(question, self.last_topic)},
         ]
+        # Có tài liệu trong prompt: hạ temperature để model bám sát văn bản, không "sáng tác" thêm giờ giấc, tên người.
+        grounded = {"temperature": self.settings.rag_temperature} if self.last_sources else {}
         answer = ""
         stream = None
         try:
             # Lệnh rõ ràng: Sidekick tự chạy công cụ, không trông vào việc model có hiểu đúng hay không.
-            if self.toolbox is not None and not follow_up:
+            about_document = self.kb is not None and self.kb.last_document and DOCUMENT_QUESTION_RE.search(question)
+            if self.toolbox is not None and not follow_up and not about_document:
                 routed = route_intent(question, self.settings.allow_internet)
                 if routed is not None:
                     name, args = routed
@@ -175,7 +192,7 @@ class Sidekick:
                     messages=messages,
                     tools=self.tools,
                     stream=True,
-                    options=self._options(num_predict=self.settings.llm_max_tokens),
+                    options=self._options(num_predict=self.settings.llm_max_tokens, **grounded),
                     keep_alive=self.settings.llm_keep_alive,
                 )
                 calls = []
@@ -253,5 +270,7 @@ class Sidekick:
 
     def reset(self) -> None:
         self.history.clear()
+        if self.kb is not None:
+            self.kb.focus_document = None  # "làm mới": thôi hỏi về tài liệu vừa gửi
         self.last_topic = None
         self.last_answer = ""

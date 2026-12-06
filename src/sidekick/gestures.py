@@ -41,6 +41,9 @@ HAND_CONNECTIONS = [
 ]
 
 
+GESTURE_FPS = 15  # số khung/giây đưa vào MediaPipe
+
+
 @dataclass(frozen=True)
 class Gesture:
     name: str
@@ -184,13 +187,20 @@ class GestureWatcher:
 
         last_ts = -1
         frame_no = 0
+        # Cử chỉ phải giữ ~0.8 giây mới tính, nên 15 khung/giây là đủ; webcam thường cho 30. Vẫn đọc mọi khung
+        # (để không bị dồn hình cũ) nhưng chỉ đưa vào MediaPipe ~15 khung/giây: đỡ một nửa CPU (~10 ms/khung).
+        min_gap = 1.0 / GESTURE_FPS
+        next_at = 0.0
         with vision.HandLandmarker.create_from_options(options) as landmarker:
             while not self._stop.is_set():
-                frame_no += 1
                 ok, frame = cap.read()
                 if not ok:
                     time.sleep(0.05)
                     continue
+                if time.monotonic() < next_at and not self.show_window:
+                    continue
+                next_at = time.monotonic() + min_gap - 0.015  # dung sai nửa khung: khung tới sớm vài ms vẫn nhận
+                frame_no += 1
                 frame = cv2.flip(frame, 1)  # soi gương cho tự nhiên
                 image = mp.Image(image_format=mp.ImageFormat.SRGB, data=cv2.cvtColor(frame, cv2.COLOR_BGR2RGB))
                 # MediaPipe yêu cầu timestamp tăng ngặt; hai khung hình có thể rơi vào cùng một mili-giây.
@@ -216,7 +226,7 @@ class GestureWatcher:
                     last_fired[name] = now
                     self.on_gesture(GESTURES[name])
 
-                if self.on_frame and frame_no % 5 == 0:  # ~3 khung/giây là đủ để xem trước (đỡ tốn CPU)
+                if self.on_frame and frame_no % 3 == 0:  # ~5 khung/giây là đủ để xem trước (đỡ tốn CPU)
                     preview = frame.copy()
                     self._draw(preview, result, None, 0, label=False)
                     progress = min((now - since) / HOLD_SECONDS.get(candidate, self.hold_s), 1.0) if candidate else 0.0

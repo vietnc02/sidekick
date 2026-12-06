@@ -6,9 +6,9 @@ models_dir = "models"
 
 # LLM chạy qua Ollama. GPU 6GB: qwen2.5:7b (thông minh hơn) hoặc qwen2.5:3b (nhanh hơn)
 llm_model = "qwen2.5:7b"
-llm_num_ctx = 2048
+llm_num_ctx = 4096
 
-# Nhận dạng giọng nói: "large-v3-turbo" (nghe tốt nhất, nên có GPU NVIDIA) hoặc "phowhisper-small" (nhẹ, chạy CPU)
+# Nhận dạng giọng nói: "large-v3-turbo" (nghe tốt nhất, nên có GPU NVIDIA) hoặc "small" (nhẹ, chạy CPU)
 whisper_model = "large-v3-turbo"
 whisper_device = "auto"     # "auto" = GPU nếu có, không thì CPU
 

@@ -20,7 +20,7 @@ class Settings:
 
     # LLM (Ollama)
     llm_model: str = "qwen2.5:7b"
-    llm_num_ctx: int = 2048
+    llm_num_ctx: int = 4096  # system prompt + tools đã ~1400 token: 2048 thì thêm tài liệu/lịch sử là tràn, mất system prompt
     llm_max_tokens: int = 220  # giới hạn độ dài câu trả lời (đọc thành tiếng, 1-3 câu là đủ)
     llm_keep_alive: str = "2h"  # giữ model trong GPU, không phải nạp lại sau một lúc không dùng
     llm_temperature: float = 0.4
@@ -30,17 +30,18 @@ class Settings:
     # RAG
     embed_model: str = "bge-m3"
     embed_on_cpu: bool = True  # giữ VRAM cho LLM
-    rag_top_k: int = 2
-    rag_max_chars: int = 500  # cắt ngắn mỗi đoạn tài liệu đưa vào model (prompt dài = trả lời chậm)
+    rag_top_k: int = 2  # số đoạn tài liệu đưa vào prompt
+    rag_temperature: float = 0.1  # trả lời từ tài liệu: bám sát văn bản, không bịa thêm chi tiết
+    rag_max_chars: int = 900  # cắt ngắn mỗi đoạn tài liệu đưa vào model (prompt dài = trả lời chậm)
     # cosine distance, càng nhỏ càng giống. Đo thực tế: câu hỏi đúng chủ đề <= 0.32, câu chào hỏi >= 0.53
-    rag_max_distance: float = 0.45
-    rag_relative_margin: float = 0.1  # bỏ đoạn kém đoạn tốt nhất quá mức này
+    rag_max_distance: float = 0.5  # câu hỏi thường: chỉ lấy đoạn thật sự sát nghĩa (cosine distance)
+    rag_focus_max_distance: float = 0.72  # đang hỏi về tài liệu: nới ra, để model tự bỏ qua nếu không liên quan
 
     # Nhận dạng giọng nói (faster-whisper)
     # Đo trên giọng thật của người dùng (micro webcam rất nhỏ): large-v3-turbo nghe đúng hoàn toàn,
     # PhoWhisper-small / Whisper small nghe sai nhiều từ tiếng Anh xen trong câu.
     # Trên GPU (GTX 1660 Ti, int8_float16, ~0.5GB VRAM) mất ~1.1s/câu; trên CPU ~8s.
-    # Máy yếu không có GPU có thể dùng "phowhisper-small" (nhanh trên CPU, kém hơn với từ tiếng Anh).
+    # Máy không có GPU: dùng "small" cho nhanh (nghe kém hơn với từ tiếng Anh xen trong câu).
     whisper_model: str = "large-v3-turbo"
     whisper_device: str = "auto"  # "auto" = GPU nếu có, không thì CPU; hoặc "cuda" / "cpu"
     whisper_compute_type: str = "auto"  # auto = int8_float16 trên GPU, int8 trên CPU

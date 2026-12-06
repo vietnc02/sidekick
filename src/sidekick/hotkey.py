@@ -11,7 +11,7 @@ import ctypes
 import threading
 import time
 from ctypes import wintypes
-from typing import Callable
+from collections.abc import Callable
 
 KEYS = {
     "right_ctrl": 0xA3,

@@ -100,12 +100,24 @@ class Core:
         self.toolbox = Toolbox(s, self.reminders, kb, on_contacts_changed=self._refresh_vocabulary,
                                on_words_changed=self._on_words_learned)
         self.agent = Sidekick(s, kb, self.toolbox)
+        # Nạp sẵn embedding model ở nền (lần đầu mất ~2.4 giây; không thì câu hỏi đầu tiên phải chờ).
+        if not kb.is_empty():
+            threading.Thread(target=kb.warmup, daemon=True).start()
 
+        # Giọng đọc (CPU) nạp song song với nhận dạng giọng nói (GPU).
+        speaker_error: list[BaseException] = []
+        speaker_thread = None
         if self.use_tts:
-            self._set_status("loading", "Đang nạp giọng đọc...")
             from .tts import Speaker
 
-            self.speaker = Speaker(s)
+            def load_speaker():
+                try:
+                    self.speaker = Speaker(s)
+                except BaseException as e:  # báo lại ở luồng chính
+                    speaker_error.append(e)
+
+            speaker_thread = threading.Thread(target=load_speaker, daemon=True)
+            speaker_thread.start()
 
         if self.use_voice:
             self._set_status("loading", "Đang nạp nhận dạng giọng nói...")
@@ -116,8 +128,14 @@ class Core:
             # Quét tên app trên máy ("Teams" thay vì "Tim") ở luồng nền: đỡ ~1.5 giây lúc khởi động.
             threading.Thread(target=self._refresh_vocabulary, daemon=True).start()
 
+        # LLM nạp SAU Whisper: Ollama chia model GPU/CPU theo VRAM còn trống lúc nạp, nạp cùng lúc thì
+        # Whisper có thể hết VRAM và rơi xuống CPU (chậm ~8 lần).
         self._set_status("loading", "Đang nạp mô hình ngôn ngữ...")
         self.agent.warmup()
+        if speaker_thread is not None:
+            speaker_thread.join()
+            if speaker_error:
+                raise speaker_error[0]
 
     def _refresh_vocabulary(self) -> None:
         """Mồi cho nhận dạng giọng nói tên app trên máy và tên trong danh bạ ("Minh Thư" thay vì "minh thu")."""
@@ -187,7 +205,8 @@ class Core:
             except Exception as e:
                 self.ui.error(f"Không đọc được {p.name}: {e}")
                 return
-            self.ui.action("📚", f"Đã đọc xong {p.name} ({n} đoạn). Giờ bạn hỏi về nội dung tài liệu này được rồi.")
+            self.ui.action("📚", f"Đã đọc xong {p.name} ({n} đoạn). Giờ hỏi gì mình cũng tra trong tài liệu này; "
+                                 f"nói \"làm mới\" khi muốn chuyển sang chuyện khác.")
 
         threading.Thread(target=work, daemon=True).start()
 

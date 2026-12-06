@@ -106,7 +106,16 @@ class KnowledgeBase:
         self.settings = settings
         settings.db_dir.mkdir(parents=True, exist_ok=True)
         self.db = lancedb.connect(str(settings.db_dir))
-        self.last_document: str | None = None
+        # Tài liệu gửi gần nhất (kể cả từ lần mở app trước): để hiểu "tài liệu này", "file vừa gửi".
+        self.last_document: str | None = self._newest_document()
+        # Tài liệu đang được hỏi: đặt khi vừa gửi file, bỏ khi "làm mới". Trong lúc này mọi câu hỏi tự do
+        # đều tra trong tài liệu đó, không cần nhắc "trong tài liệu".
+        self.focus_document: str | None = None
+
+    def _newest_document(self) -> str | None:
+        docs = self.settings.documents_dir
+        files = [p for p in docs.glob("*") if p.suffix.lower() in DOCUMENT_TYPES] if docs.exists() else []
+        return f"tài liệu/{max(files, key=lambda p: p.stat().st_mtime).name}" if files else None
 
     @property
     def table(self):
@@ -121,6 +130,13 @@ class KnowledgeBase:
         if TABLE in self.db.table_names():
             self.db.drop_table(TABLE)
 
+    def warmup(self) -> None:
+        """Nạp embedding model vào RAM trước (lần đầu ~2.4 giây) để câu hỏi đầu tiên không phải chờ."""
+        try:
+            self.embed(["khởi động"])
+        except Exception as e:
+            print(f"[rag] chưa nạp được embedding model: {e}")
+
     def embed(self, texts: list[str]) -> list[list[float]]:
         options = {"num_gpu": 0} if self.settings.embed_on_cpu else None
         resp = ollama.embed(
@@ -133,7 +149,7 @@ class KnowledgeBase:
         for i in range(0, len(chunks), batch):
             part = chunks[i : i + batch]
             vectors = self.embed([f"{c['title']}\n{c['text']}" for c in part])
-            rows += [{**c, "vector": v} for c, v in zip(part, vectors)]
+            rows += [{**c, "vector": v} for c, v in zip(part, vectors, strict=True)]
         return rows
 
     def build(self, chunks: list[dict]) -> None:
@@ -167,10 +183,10 @@ class KnowledgeBase:
         if not chunks:
             raise ValueError("Không đọc được chữ nào trong file (có thể là PDF dạng ảnh scan).")
         self.add_chunks(chunks)
-        self.last_document = source  # để hỏi "tài liệu này là gì" thì biết là tài liệu nào
+        self.last_document = self.focus_document = source  # các câu hỏi tiếp theo hiểu là hỏi về tài liệu này
         return dest, len(chunks)
 
-    def document_chunks(self, source: str, limit: int = 3) -> list[dict]:
+    def document_chunks(self, source: str, limit: int = 2) -> list[dict]:
         """Các đoạn đầu của một tài liệu (dùng khi người dùng hỏi chung chung về 'tài liệu này')."""
         table = self.table
         if table is None:
@@ -180,22 +196,24 @@ class KnowledgeBase:
         rows.sort(key=lambda r: int(r["id"].rsplit("#", 1)[-1]) if r["id"].rsplit("#", 1)[-1].isdigit() else 0)
         return rows[:limit]
 
-    def search(self, query: str) -> list[dict]:
+    def search(self, query: str, focus: bool = False, source: str | None = None) -> list[dict]:
+        """Các đoạn gần nghĩa nhất với câu hỏi.
+
+        Khoảng cách tuyệt đối của embedding không tách được "liên quan" và "không liên quan" (đo trên tài liệu
+        thật: đoạn đúng có thể xa tới 0.65, câu chẳng liên quan lại chỉ 0.57), nhưng thứ hạng thì rất tốt.
+        Nên: câu hỏi thường chỉ lấy đoạn thật sát (rag_max_distance); khi biết người dùng đang hỏi về tài liệu
+        (focus) thì lấy các đoạn đứng đầu với ngưỡng nới rộng, model sẽ tự bỏ qua nếu không liên quan.
+        source: chỉ tìm trong một tài liệu.
+        """
         table = self.table
         if table is None:
             return []
-        vector = self.embed([query])[0]
-        hits = (
-            table.search(vector)
-            .distance_type("cosine")
-            .limit(self.settings.rag_top_k)
-            .to_list()
-        )
-        if not hits:
-            return []
-        # Chỉ giữ đoạn đủ giống, và không kém đoạn tốt nhất quá nhiều -> prompt ngắn, LLM trả lời nhanh hơn.
-        cutoff = min(self.settings.rag_max_distance, hits[0]["_distance"] + self.settings.rag_relative_margin)
-        return [h for h in hits if h["_distance"] <= cutoff]
+        q = table.search(self.embed([query])[0]).distance_type("cosine")
+        if source:
+            q = q.where(f"source = '{source.replace(chr(39), chr(39) * 2)}'", prefilter=True)
+        hits = q.limit(self.settings.rag_top_k).to_list()
+        cutoff = self.settings.rag_focus_max_distance if focus else self.settings.rag_max_distance
+        return [{**h, "text": h["text"][: self.settings.rag_max_chars]} for h in hits if h["_distance"] <= cutoff]
 
 
 def ingest_cli() -> None:

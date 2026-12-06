@@ -5,24 +5,115 @@
 > *"Bật YouTube giúp tôi"* → mở ngay (lệnh quen thuộc được xử lý trực tiếp, không cần chờ mô hình ngôn ngữ).
 > *"Nhắc mình gọi mẹ lúc 8 giờ tối"* → đặt lời nhắc, tới giờ thì kêu và đọc to.
 
-## Kiến trúc
+## Sidekick hoạt động như thế nào?
+
+Chatbot thông thường chỉ dừng ở việc trả lời. Sidekick là một **AI agent**: ngoài trò chuyện, nó còn tự quyết định cần làm gì, gọi đúng tool để làm việc đó, đọc kết quả rồi báo lại cho bạn. Bạn bảo "mở Zalo", nó mở Zalo. Bạn hỏi "giá vàng hôm nay", nó tự search web rồi tóm tắt lại.
+
+Điểm đáng chú ý là toàn bộ "bộ não" chạy local ngay trên máy bạn. Speech-to-Text, LLM, kho tài liệu và nhận diện cử chỉ đều không cần cloud. Chỉ khi bạn nhờ search web hay xem thời tiết thì Sidekick mới gửi câu tìm kiếm ra Internet.
+
+### Hành trình của một câu nói
 
 ```
-🎤 Micro → VAD (webrtcvad) → STT (faster-whisper) ─┐
-                                                   ├→ RAG (bge-m3 + LanceDB) → LLM (Ollama) → TTS (Piper) → 🔊
-📷 Camera → MediaPipe Hands → cử chỉ ngón tay ─────┘          ▲ cử chỉ có thể ngắt lời ngay
+ 🎤 Mic ──► VAD ──► STT (Whisper) ──► sửa từ nghe nhầm
+                                         │
+ ⌨️ Chat box ───────────────────────────►│
+                                         ▼
+                                  Rule-based router
+                          ┌──────────────┴──────────────┐
+                    lệnh quen thuộc               câu hỏi tự do
+                          │                             │
+                          ▼                             ▼
+                     chạy tool ngay            RAG ──► LLM (Qwen 2.5 7B)
+                          │                             │  ↺ tool calling
+                          └──────────────┬──────────────┘
+                                         ▼
+                                    TTS (Piper) ──► 🔊
+
+ 📷 Webcam ──► MediaPipe ──► 🖐️ 👍 ✊ 🤙  (ngắt lời bất cứ lúc nào)
 ```
 
-Giọng nói (hoặc bàn phím) và camera chạy ở các luồng riêng, cùng đẩy sự kiện vào một hàng đợi; luồng chính xử lý lần lượt. Trong lúc Sidekick đang nói, micro tạm ngừng nghe để không tự nghe lại chính mình.
+Giả sử bạn đang lướt web, giữ phím Ctrl phải và nói: *"lên lịch 11h45 mở YouTube tìm bomman"*.
+
+Trong lúc bạn nói, Sidekick thu âm qua mic và dùng **VAD** (Voice Activity Detection) để biết khi nào bạn thật sự nói xong. Khoảng lặng ngắn giữa câu không bị tính là hết câu, và nếu câu đang dừng ở một từ nối như "và" hay "rồi", nó còn chờ thêm một chút cho bạn nói tiếp.
+
+Đoạn âm thanh sau đó đi vào **Whisper** để chuyển thành chữ. Người Việt hay nói xen tiếng Anh nên Whisper được "mồi" trước bằng một đoạn văn đúng kiểu đó (deadline, chill, feedback…). Những từ vẫn bị nghe nhầm, ví dụ "du túp", sẽ được sửa lại thành "YouTube" ở bước sau.
+
+Tiếp theo, câu nói đi qua **rule-based router**: một bộ regex nhận diện các lệnh quen thuộc. Câu trên khớp ngay với lệnh lên lịch, nên Sidekick tạo lịch hẹn và trả lời trong chưa đầy nửa giây mà không cần đánh thức LLM. Ở đây có một quyết định thiết kế quan trọng: model 7B chạy local khá hay hiểu sai hoặc gọi nhầm tool. Vì vậy việc gì làm được bằng rule thì giao cho rule, vừa nhanh vừa chắc.
+
+Nếu bạn hỏi điều gì đó tự do hơn, như *"tài liệu mình gửi hôm qua nói gì về deadline?"*, câu hỏi sẽ được chuyển cho **LLM**. Trước đó, **RAG** tìm trong kho tài liệu của bạn những đoạn liên quan nhất và gửi kèm, để model trả lời dựa trên nội dung thật thay vì đoán. Khi cần, model tự gọi tool (search web, đặt nhắc việc, ghi chú…), đọc kết quả rồi viết tiếp câu trả lời.
+
+Câu trả lời được **streaming**: model viết xong câu nào thì **Piper** đọc ngay câu đó, không đợi cả đoạn. Nhờ vậy bạn nghe được phản hồi gần như ngay lập tức. Trong lúc đó, webcam vẫn có thể theo dõi tay bạn: xòe bàn tay là Sidekick im ngay giữa câu.
+
+### Bên trong từng phần
+
+**Nghe: VAD và Speech-to-Text.** Sidekick dùng `webrtcvad` để tách tiếng nói khỏi tiếng ồn, và `faster-whisper` với model **large-v3-turbo** để nhận dạng. Model chạy trên GPU ở dạng quantized `int8_float16`, mất khoảng một giây cho mỗi câu, và tự fallback sang CPU nếu máy không có GPU. Lựa chọn này không đến từ benchmark trên mạng mà từ việc thử trực tiếp trên giọng thật của người dùng: Whisper small và PhoWhisper, dù trông tốt trên giấy, lại nghe sai nhiều hơn hẳn. Danh sách từ hay bị nghe nhầm nằm trong `data/asr_fixes.tsv`, và bạn có thể dạy thêm chỉ bằng một câu như *"sửa từ đét lai thành deadline"*.
+
+**Hiểu và quyết định: router và LLM.** Phần lớn lệnh hằng ngày (mở app, phát nhạc, chỉnh volume, lên lịch, nhắn tin) được router xử lý thẳng. Phần còn lại thuộc về **Qwen 2.5 7B** chạy qua **Ollama**. Model này được chọn vì nói tiếng Việt khá tự nhiên, hỗ trợ tool calling và vừa với GPU 6GB. Để giữ latency thấp, prompt luôn được giữ ngắn, câu trả lời giới hạn trong vài câu (đủ để đọc thành tiếng), và model được giữ sẵn trong VRAM để không phải load lại.
+
+Model chạy với **temperature 0.4**. Temperature quyết định LLM "liều" đến đâu khi chọn từ tiếp theo. Gần 0 thì nó gần như luôn chọn từ chắc chắn nhất, nên câu trả lời ổn định và ít bịa. Càng cao thì nó càng dám chọn những từ ít khả năng hơn: sáng tạo hơn, nhưng cũng dễ nói linh tinh hơn. Một trợ lý cần đúng hơn là bay bổng, nên 0.4 là mức cân bằng hợp lý. Bạn có thể chỉnh bằng `llm_temperature` trong `config.toml`.
+
+Qwen đôi khi bị *language drift*, đang viết tiếng Việt thì trượt sang chữ Hán. Sidekick phát hiện chuyện này ngay trong lúc stream, cắt phần lỗi và cho model viết tiếp bằng tiếng Việt từ đúng chỗ đang dở, nên người dùng gần như không nhận ra.
+
+**Nhớ: RAG.** Khi bạn bấm 📎 gửi một file PDF, Word hay text, Sidekick chia nó thành các chunk khoảng 800 ký tự, chuyển mỗi chunk thành embedding bằng **bge-m3** (một embedding model multilingual chạy trên CPU) rồi lưu vào **LanceDB**. Từ lúc đó, mọi câu hỏi tự do đều được tra trong file vừa gửi trước, nên bạn cứ hỏi thẳng *"ai là trưởng dự án?"* mà không cần nói "trong tài liệu". Khi muốn chuyển sang chuyện khác, nói *"làm mới"*. Về sau, chỉ cần nhắc tới tài liệu (*"theo file thì…"*, *"CV của mình ghi gì"*) là Sidekick lại tra trong kho.
+
+Có một bài học thú vị ở phần này. Lúc đầu Sidekick lọc tài liệu bằng một ngưỡng khoảng cách cố định, và kết quả là gần như không bao giờ tìm thấy gì. Đo thực tế mới thấy khoảng cách tuyệt đối của embedding không phân biệt được đoạn liên quan với đoạn lạc đề: đoạn đúng có khi xa tới 0.65, trong khi một câu chẳng liên quan như "kể chuyện cười" lại chỉ 0.57. Thứ hạng thì ngược lại, rất đáng tin: đoạn đúng gần như luôn đứng đầu. Vì vậy Sidekick dựa vào *ngữ cảnh* (bạn vừa gửi file, hoặc đang nhắc tới tài liệu) để quyết định có tra tài liệu hay không, rồi lấy hai đoạn đứng đầu. Câu trả lời từ tài liệu dùng temperature thấp (0.1) để model bám sát văn bản thay vì tự thêm chi tiết. Context window cũng được nâng lên 4096 token, vì riêng system prompt và các tool đã chiếm khoảng 1400 token, thêm tài liệu vào là tràn. Trên bộ câu hỏi thử, Sidekick trả lời đúng 17/17 câu.
+
+**Nói: Text-to-Speech.** **Piper** là engine TTS nhẹ, chạy nhanh trên CPU và có sẵn voice tiếng Việt (`vi_VN-vais1000-medium`). Voice tiếng Việt đọc từ tiếng Anh khá ngọng, nên trước khi đọc, Sidekick đổi các từ như "deadline" sang cách đọc kiểu Việt theo lexicon trong `data/pronunciation.tsv`. Các acronym viết hoa như "AI" thì được đánh vần. Việc tổng hợp giọng và việc phát chạy trên hai thread nối nhau: trong lúc câu này đang phát, câu sau đã được tổng hợp sẵn, nên các câu nối liền mạch, không có khoảng lặng chờ.
+
+**Nhìn: gesture recognition.** **MediaPipe Hand Landmarker** trả về 21 điểm khớp của bàn tay. Từ đó Sidekick tính ngón nào đang duỗi để nhận ra bốn cử chỉ: 🖐️ tạm dừng, 👍 tiếp tục, ✊ dừng hẳn, 🤙 tắt app. Để tránh nhận nhầm khi bạn đang gõ phím, cử chỉ chỉ được tính khi tay giơ ngang mặt và giữ yên gần một giây. Vì cần giữ lâu như vậy, Sidekick chỉ đưa khoảng 15 khung hình mỗi giây vào MediaPipe thay vì cả 30, tiết kiệm một nửa CPU mà không chậm đi chút nào. Camera mặc định tắt cho nhẹ máy.
+
+**Giao diện và điều khiển.** Cửa sổ chat được dựng bằng **pywebview** (WebView2) với HTML/CSS/JS, có một robot SVG đổi nét mặt theo trạng thái nghe, nghĩ hay nói. Một **low-level keyboard hook** của Windows cho phép giữ Ctrl phải để nói từ bất kỳ app nào mà không cần click vào cửa sổ. Các thao tác với máy như phím media, volume, chụp màn hình và khóa máy đều gọi thẳng Win32 API.
+
+Tất cả các phần trên chạy trên những thread riêng và giao tiếp với nhau qua một **event queue** chung. Nhờ vậy mic, webcam, hotkey và lịch hẹn có thể hoạt động song song mà không giẫm chân nhau.
+
+### Tech stack
 
 | Thành phần | Công nghệ |
 |---|---|
-| Nhận dạng giọng nói | Whisper large-v3-turbo (faster-whisper, chạy trên GPU), tự sửa từ tiếng Anh bị phiên âm ("du túp" → YouTube) |
-| Phát hiện lời nói | webrtcvad |
-| LLM | Qwen 2.5 qua Ollama |
-| Kho kiến thức | bge-m3 (đa ngôn ngữ) + LanceDB |
-| Tổng hợp giọng nói | Piper, kèm từ điển phát âm từ tiếng Anh |
-| Cử chỉ tay | MediaPipe Hand Landmarker |
+| LLM | Qwen 2.5 7B · Ollama |
+| Speech-to-Text | faster-whisper (large-v3-turbo) · webrtcvad |
+| Text-to-Speech | Piper (`vi_VN-vais1000-medium`) |
+| RAG | bge-m3 · LanceDB · pypdf · python-docx |
+| Gesture recognition | MediaPipe Hand Landmarker · OpenCV |
+| UI | pywebview (WebView2) · HTML/CSS/JS |
+| Web search · Weather | DuckDuckGo (ddgs) · wttr.in |
+| System control | Win32 API qua `ctypes` · Pillow |
+| Runtime | Python 3.12 · uv |
+
+### Tools của agent
+
+Sidekick có hai nhóm tool. Nhóm thứ nhất được giao cho LLM, để model tự quyết định khi nào dùng:
+
+- **Reminder:** đặt, xem và hủy lời nhắc. Lời nhắc vẫn còn sau khi tắt mở lại app.
+- **Mở app, website, folder:** app được tìm qua Start Menu. Link video do model tự nghĩ ra sẽ bị chặn, để tránh hallucination kiểu mở nhầm một video chẳng liên quan.
+- **Ghi chú:** lưu vào `data/notes.md`, sau này hỏi lại là Sidekick tìm được.
+- **Search web và thời tiết.**
+
+Nhóm thứ hai chỉ chạy qua router, vì đây là những việc cần chính xác tuyệt đối hoặc có tác động thật lên máy:
+
+- **Phát YouTube:** lấy đúng video ID từ trang kết quả, không đoán.
+- **Lên lịch hành động:** đến giờ, Sidekick tự mở app, phát video, chụp màn hình…
+- **Soạn tin nhắn:** mở đúng cuộc trò chuyện và dán sẵn nội dung, nhưng không bao giờ tự bấm gửi.
+- **Điều khiển máy:** nhạc, volume, screenshot, khóa máy, hẹn shutdown (luôn chừa ít nhất một phút để kịp hủy).
+- **Dạy từ mới** cho phần nhận dạng giọng nói.
+
+### Security & privacy
+
+Mọi thứ của bạn, gồm giọng nói, tài liệu, ghi chú, danh bạ và lịch hẹn, đều ở lại trên máy. Các file cá nhân nằm trong `.gitignore` nên không bao giờ bị đẩy lên GitHub. Sidekick chỉ được mở app, folder và link web. Nó không chạy shell command tùy ý, không xóa hay sửa file, và không tự gửi tin nhắn thay bạn. Nếu muốn hoàn toàn offline, đặt `allow_internet = false` để tắt search web và thời tiết.
+
+### Source map
+
+| File | Vai trò |
+|---|---|
+| `core.py` | Orchestrator: event queue, các thread, vòng nghe → nghĩ → nói |
+| `llm.py` | Agent loop: gọi LLM, tool calling, ghép RAG context, streaming |
+| `tools.py` | Router, parse giờ tiếng Việt, toàn bộ tools và lịch hẹn |
+| `stt.py` · `tts.py` | Nghe và nói |
+| `rag.py` | Ingest tài liệu và tìm kiếm trong LanceDB |
+| `gestures.py` | Nhận diện cử chỉ |
+| `app.py` · `ui/index.html` | Cửa sổ chat |
+| `hotkey.py` · `system.py` | Phím tắt toàn cục và điều khiển Windows |
+| `config.py` | Toàn bộ settings, override trong `config.toml` |
 
 ## Yêu cầu
 
@@ -65,7 +156,6 @@ powershell -ExecutionPolicy Bypass -File scripts\create-shortcuts.ps1
 
 ### Dòng lệnh
 
-Bấm đúp `Sidekick.bat` / `Thu-cu-chi.bat`, hoặc:
 
 ```bash
 uv run sidekick                # nói chuyện bằng giọng nói
@@ -133,11 +223,14 @@ Tìm web và thời tiết là hai việc duy nhất gửi dữ liệu (câu tì
 - [x] Cử chỉ tay: 🖐️ tạm dừng · 👍 tiếp tục · ✊ dừng hẳn · 🤙 tắt app
 - [x] Ngắt lời bằng cử chỉ khi đang nói
 - [x] Trợ lý cá nhân: nhắc việc, mở app/web, tìm web, thời tiết, ghi chú, hỏi đáp tài liệu
+- [x] Lên lịch để Sidekick tự làm việc (mở app/web, phát video...) + bảng Lịch hẹn
+- [x] Dùng từ bất kỳ app nào: giữ Ctrl phải để nói, cửa sổ luôn nổi
+- [x] Hiểu tiếng Anh giới trẻ, tự dạy thêm từ hay nghe nhầm
 - [ ] Ôn tập ngắt quãng các khái niệm đã học
 - [ ] Ngắt lời bằng giọng nói
 
 ## Phát triển
 
 ```bash
-uv run pytest      # test bộ phân loại cử chỉ, cắt câu, từ điển phát âm
+uv run pytest      # test bộ phân loại lệnh, đọc giờ, lịch hẹn, cử chỉ, cắt câu, từ điển phát âm
 ```

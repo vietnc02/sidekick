@@ -189,10 +189,7 @@ class Transcriber:
     def __init__(self, settings: Settings):
         self.settings = settings
         self.language = settings.whisper_language or None
-        name = settings.whisper_model
-        # PhoWhisper (VinAI, tinh chỉnh cho tiếng Việt) được chuyển sẵn sang CTranslate2 bởi sidekick-setup.
-        self.is_pho = name.lower().startswith("phowhisper")
-        self.model_path = str(settings.whisper_dir / f"{name}-ct2") if self.is_pho else name
+        self.model_path = settings.whisper_model
         self.device = self._load(settings.whisper_device)
         self.vocabulary = ""
         self.reload_fixes()
@@ -257,8 +254,7 @@ class Transcriber:
         segments, _ = self.model.transcribe(
             audio,
             language=self.language,
-            # PhoWhisper được huấn luyện không có câu mồi; mồi vào lại làm nó nhận sai.
-            initial_prompt=None if self.is_pho else self.prompt,
+            initial_prompt=self.prompt,
             beam_size=1,
             # Mặc định Whisper thử lại tới 6 lần khi không chắc (có lúc mất ~20 giây); chỉ cho thử lại 1 lần.
             temperature=(0.0, 0.4),

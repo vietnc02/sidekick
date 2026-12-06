@@ -428,3 +428,109 @@ def test_open_on_youtube_and_midnight_twelve(monkeypatch):
     # link video do mô hình tự bịa không được mở
     box = tools.Toolbox.__new__(tools.Toolbox)
     assert not box._t_open_website("https://www.youtube.com/watch?v=dQw4w9WgXcQ").ok
+
+
+def test_document_focus_routing_and_reset(tmp_path):
+    from sidekick.config import Settings
+    from sidekick.llm import DOCUMENT_QUESTION_RE, Sidekick
+
+    class FakeKB:
+        last_document = "tài liệu/ke-hoach.docx"
+        focus_document = "tài liệu/ke-hoach.docx"
+        calls = []
+
+        def search(self, query, focus=False, source=None):
+            self.calls.append((query, focus, source))
+            return [{"id": "x#0", "title": "Kế hoạch", "source": source or "tài liệu/khac.pdf", "text": "Trưởng dự án là chị Minh Anh."}]
+
+        def document_chunks(self, source, limit=2):
+            return [{"id": "x#0", "title": "Kế hoạch", "source": source, "text": "Lumen là ứng dụng đặt lịch."}]
+
+    kb = FakeKB()
+    agent = Sidekick(Settings(reminders_file=tmp_path / "r.json"), kb, None)
+    # vừa gửi file: câu hỏi không nhắc "tài liệu" vẫn tra trong đúng file đó, ngưỡng nới rộng
+    msg = agent._build_user_message("ai là trưởng dự án", "ai là trưởng dự án")
+    assert kb.calls[-1] == ("ai là trưởng dự án", True, "tài liệu/ke-hoach.docx") and "Minh Anh" in msg
+    assert "Lumen" in agent._build_user_message("tài liệu này nói về gì", "tài liệu này nói về gì")
+    # "làm mới": thôi bám tài liệu; hỏi có nhắc tài liệu thì vẫn tra (focus), hỏi thường thì ngưỡng chặt
+    agent.reset()
+    assert kb.focus_document is None
+    agent._build_user_message("trong file ai là trưởng dự án", "trong file ai là trưởng dự án")
+    assert kb.calls[-1][1:] == (True, None)
+    agent._build_user_message("thủ đô của Pháp là gì", "thủ đô của Pháp là gì")
+    assert kb.calls[-1][1:] == (False, None)
+    for q in ["tìm trong tài liệu xem đối thủ là ai", "theo file thì ngân sách bao nhiêu", "CV của mình ghi gì"]:
+        assert DOCUMENT_QUESTION_RE.search(q)
+    assert not DOCUMENT_QUESTION_RE.search("mở youtube tìm nhạc chill")
+
+
+def _fake_speaker(monkeypatch, synth_s=0.05, play_s=0.15):
+    import threading as th
+    import time
+
+    import numpy as np
+
+    import sidekick.tts as tts
+
+    log, lock = [], th.Lock()
+
+    class Chunk:
+        audio_float_array = np.zeros(10, dtype=np.float32)
+        sample_rate = 22050
+
+    class Voice:
+        def synthesize(self, text, cfg):
+            with lock:
+                log.append(("synth", text, time.perf_counter()))
+            time.sleep(synth_s)
+            return [Chunk()]
+
+    def play(self, audio, sr, gen):
+        with lock:
+            log.append(("play", gen, time.perf_counter()))
+        end = time.perf_counter() + play_s
+        while time.perf_counter() < end and gen == self._gen:
+            time.sleep(0.005)
+
+    sp = tts.Speaker.__new__(tts.Speaker)
+    monkeypatch.setattr(tts.Speaker, "_play", play)
+    sp.voice, sp.syn_config, sp.lexicon = Voice(), None, tts.Lexicon(tts.Path("khong-co-file.tsv"))
+    import queue
+
+    sp._texts, sp._audio, sp._gen, sp._paused = queue.Queue(), queue.Queue(maxsize=2), 0, th.Event()
+    th.Thread(target=sp._synth_loop, daemon=True).start()
+    th.Thread(target=sp._play_loop, daemon=True).start()
+    return sp, log
+
+
+def test_speaker_synthesizes_next_sentence_while_playing(monkeypatch):
+    import time
+
+    sp, log = _fake_speaker(monkeypatch)
+    t0 = time.perf_counter()
+    for t in ["Câu một.", "Câu hai.", "Câu ba."]:
+        sp.say(t)
+    assert sp.busy
+    sp.wait()
+    elapsed = time.perf_counter() - t0
+    plays = [e for e in log if e[0] == "play"]
+    synths = [e for e in log if e[0] == "synth"]
+    assert len(plays) == 3 and not sp.busy
+    # câu 2 được tổng hợp trong lúc câu 1 đang phát; nối tiếp thì phải mất 3*(0.05+0.15)=0.6 giây
+    assert synths[1][2] < plays[0][2] + 0.15
+    assert elapsed < 0.55
+
+
+def test_speaker_stop_drops_queued_sentences(monkeypatch):
+    import time
+
+    sp, log = _fake_speaker(monkeypatch, play_s=0.5)
+    for t in ["Một.", "Hai.", "Ba.", "Bốn."]:
+        sp.say(t)
+    time.sleep(0.15)  # câu 1 đang phát
+    sp.stop()
+    sp.wait()  # không bị treo
+    assert not sp.busy and len([e for e in log if e[0] == "play"]) == 1
+    sp.say("Câu mới.")  # sau khi dừng vẫn đọc tiếp được
+    sp.wait()
+    assert [e for e in log if e[0] == "play"][-1][1] == 1

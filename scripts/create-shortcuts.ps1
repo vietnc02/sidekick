@@ -8,7 +8,6 @@
 $root = Split-Path -Parent $PSScriptRoot
 $icon = Join-Path $root "assets\sidekick.ico"
 $app = Join-Path $root ".venv\Scripts\sidekick-app.exe"
-$cmd = Join-Path $env:SystemRoot "System32\cmd.exe"
 $appId = "vietnc02.Sidekick"   # phai trung voi APP_ID trong src/sidekick/app.py
 
 if (-not (Test-Path $app)) {
@@ -80,15 +79,14 @@ $shell = New-Object -ComObject WScript.Shell
 $desktop = [Environment]::GetFolderPath("Desktop")
 $startMenu = Join-Path ([Environment]::GetFolderPath("Programs")) "Sidekick"
 New-Item -ItemType Directory -Force $startMenu | Out-Null
+# Loi tat cu (file .bat thu cu chi da bo; dung "uv run sidekick-gestures")
+Remove-Item (Join-Path $startMenu "Sidekick - Thu cu chi.lnk") -ErrorAction SilentlyContinue
 
 $shortcuts = @(
     @{ Path = Join-Path $desktop "Sidekick.lnk";   Target = $app; Args = ""; AppId = $true;
        Desc = "Sidekick - AI agent tro ly ca nhan" },
     @{ Path = Join-Path $startMenu "Sidekick.lnk"; Target = $app; Args = ""; AppId = $true;
-       Desc = "Sidekick - AI agent tro ly ca nhan" },
-    @{ Path = Join-Path $startMenu "Sidekick - Thu cu chi.lnk"; Target = $cmd;
-       Args = "/c `"`"$(Join-Path $root 'Thu-cu-chi.bat')`"`""; AppId = $false;
-       Desc = "Thu nhan dien cu chi ngon tay qua webcam" }
+       Desc = "Sidekick - AI agent tro ly ca nhan" }
 )
 
 foreach ($s in $shortcuts) {

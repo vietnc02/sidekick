@@ -59,7 +59,11 @@ class Lexicon:
 
 
 class Speaker:
-    """Phát giọng nói ở luồng riêng để LLM vừa sinh chữ vừa đọc được."""
+    """Đọc thành tiếng ở luồng nền để LLM vừa sinh chữ vừa đọc được.
+
+    Hai luồng nối nhau: một luồng tổng hợp giọng (Piper), một luồng phát. Câu sau được tổng hợp sẵn trong lúc
+    câu trước đang phát, nên giữa các câu không còn khoảng lặng chờ tổng hợp (~0.3 giây với câu dài).
+    """
 
     def __init__(self, settings: Settings):
         model = settings.piper_dir / f"{settings.piper_voice}.onnx"
@@ -68,15 +72,16 @@ class Speaker:
         self.voice = PiperVoice.load(model)
         self.syn_config = SynthesisConfig(length_scale=settings.tts_length_scale)
         self.lexicon = Lexicon(settings.lexicon_file)
-        self._queue: queue.Queue[str | None] = queue.Queue()
-        self._stopped = threading.Event()
+        # _texts đếm câu cho tới khi phát xong (busy/wait dựa vào nó); _audio chỉ giữ tối đa 2 câu đã tổng hợp.
+        self._texts: queue.Queue[tuple[int, str]] = queue.Queue()
+        self._audio: queue.Queue[tuple[int, np.ndarray, int]] = queue.Queue(maxsize=2)
+        self._gen = 0  # tăng mỗi lần stop(): câu thuộc lượt cũ bị bỏ ở mọi khâu
         self._paused = threading.Event()
-        self._worker = threading.Thread(target=self._run, daemon=True)
-        self._worker.start()
+        threading.Thread(target=self._synth_loop, daemon=True).start()
+        threading.Thread(target=self._play_loop, daemon=True).start()
 
     def say(self, text: str) -> None:
-        self._stopped.clear()
-        self._queue.put(text)
+        self._texts.put((self._gen, text))
 
     @property
     def paused(self) -> bool:
@@ -90,51 +95,60 @@ class Speaker:
         self._paused.clear()
 
     def wait(self) -> None:
-        self._queue.join()
+        self._texts.join()
 
     @property
     def busy(self) -> bool:
         """Đang đọc hoặc còn câu chờ đọc."""
-        return self._queue.unfinished_tasks > 0
+        return self._texts.unfinished_tasks > 0
 
     def stop(self) -> None:
-        """Dừng hẳn: bỏ các câu đang chờ và dừng phát ngay."""
-        self._stopped.set()
+        """Dừng hẳn: bỏ các câu đang chờ (kể cả câu đã tổng hợp sẵn) và dừng phát ngay."""
+        self._gen += 1
         self._paused.clear()
-        while True:
-            try:
-                self._queue.get_nowait()
-                self._queue.task_done()
-            except queue.Empty:
-                break
+        for q in (self._texts, self._audio):
+            while True:
+                try:
+                    q.get_nowait()
+                except queue.Empty:
+                    break
+                self._texts.task_done()
 
-    def _run(self) -> None:
+    def _synth_loop(self) -> None:
         while True:
-            text = self._queue.get()
+            gen, text = self._texts.get()
+            audio = self._synthesize(text) if gen == self._gen else None
+            if audio is None or gen != self._gen:
+                self._texts.task_done()  # câu rỗng hoặc đã bị dừng: coi như đọc xong
+                continue
+            self._audio.put((gen, *audio))
+
+    def _play_loop(self) -> None:
+        while True:
+            gen, audio, sample_rate = self._audio.get()
             try:
-                if text and not self._stopped.is_set():
-                    self._speak(text)
+                if gen == self._gen:
+                    self._play(audio, sample_rate, gen)
             finally:
-                self._queue.task_done()
+                self._texts.task_done()
 
-    def _speak(self, text: str) -> None:
+    def _synthesize(self, text: str) -> tuple[np.ndarray, int] | None:
         spoken = self.lexicon.apply(text).strip()
         if not spoken:
-            return
+            return None
         chunks = list(self.voice.synthesize(spoken, self.syn_config))
-        if not chunks or self._stopped.is_set():
-            return
-        audio = np.concatenate([c.audio_float_array for c in chunks]).astype(np.float32)
-        self._play(audio, chunks[0].sample_rate)
+        if not chunks:
+            return None
+        return np.concatenate([c.audio_float_array for c in chunks]).astype(np.float32), chunks[0].sample_rate
 
-    def _play(self, audio: np.ndarray, sample_rate: int) -> None:
+    def _play(self, audio: np.ndarray, sample_rate: int, gen: int) -> None:
         """Phát qua luồng âm thanh có thể tạm dừng giữa câu (phát im lặng khi đang tạm dừng) hoặc dừng hẳn."""
         pos = 0
         done = threading.Event()
 
         def callback(outdata, frames, _time, _status):
             nonlocal pos
-            if self._stopped.is_set():
+            if gen != self._gen:  # stop() vừa được gọi
                 outdata.fill(0)
                 raise sd.CallbackStop
             if self._paused.is_set():

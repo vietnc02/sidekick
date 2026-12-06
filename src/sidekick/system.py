@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import ctypes
-import os
 import subprocess
 import time
 from datetime import datetime
@@ -118,6 +117,3 @@ def write_clipboard(text: str) -> None:
 def paste() -> None:
     hotkey(VK_CONTROL, VK_V)
 
-
-def is_windows() -> bool:
-    return os.name == "nt"
