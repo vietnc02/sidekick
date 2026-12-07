@@ -83,9 +83,12 @@ class Settings:
     reminders_file: Path = PROJECT_ROOT / "data" / "reminders.json"
     notes_file: Path = PROJECT_ROOT / "data" / "notes.md"
     contacts_file: Path = PROJECT_ROOT / "data" / "contacts.tsv"
-    learned_words_file: Path = PROJECT_ROOT / "data" / "learned_words.tsv"  # từ bạn dạy: nghe nhầm -> từ đúng  # danh bạ chat: tên -> link cuộc trò chuyện
-    auto_paste_message: bool = True  # soạn tin hộ: tự dán (Ctrl+V) vào ô chat sau khi mở; không bao giờ tự gửi
-    paste_delay_s: float = 4.0  # chờ trang chat mở xong rồi mới dán
+    learned_words_file: Path = PROJECT_ROOT / "data" / "learned_words.tsv"  # từ bạn dạy: nghe nhầm -> từ đúng
+    # Soạn tin hộ: mở chat, dán vào ô soạn tin (có kiểm tra lại nội dung), rồi tự gửi sau vài giây nếu bật auto_send.
+    auto_paste_message: bool = True
+    auto_send_message: bool = True  # false: chỉ dán sẵn, bạn tự bấm Enter
+    send_countdown_s: float = 3.0  # chờ bao lâu trước khi gửi (nói "hủy" trong lúc này để dừng)
+    chat_load_timeout_s: float = 20.0  # chờ trang chat tải xong tối đa bao lâu
     documents_dir: Path = PROJECT_ROOT / "knowledge" / "documents"  # tài liệu bạn đưa vào để hỏi đáp
 
     @property

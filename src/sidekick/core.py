@@ -98,7 +98,10 @@ class Core:
         self.reminders = Reminders(s.reminders_file, on_due=lambda r: self.events.put(("reminder", r)),
                                    on_change=self.ui.schedule_changed)
         self.toolbox = Toolbox(s, self.reminders, kb, on_contacts_changed=self._refresh_vocabulary,
-                               on_words_changed=self._on_words_learned)
+                               on_words_changed=self._on_words_learned,
+                               on_notice=lambda icon, text, speech: self.events.put(("notice", icon, text, speech)),
+                               # chưa đếm ngược gửi tin khi đang nói / đang nghe / đang nghe lại câu người dùng nói
+                               hold_send=lambda: self.busy() or self.listening or self._state == "thinking")
         self.agent = Sidekick(s, kb, self.toolbox)
         # Nạp sẵn embedding model ở nền (lần đầu mất ~2.4 giây; không thì câu hỏi đầu tiên phải chờ).
         if not kb.is_empty():
@@ -184,6 +187,8 @@ class Core:
 
     def stop_speaking(self) -> None:
         self._interrupt()
+        if self.toolbox:
+            self.toolbox.cancel_send()  # nút dừng cũng hủy tin nhắn đang chờ gửi
 
     def reset(self) -> None:
         if self.busy():
@@ -305,6 +310,8 @@ class Core:
                 self._set_status("speaking" if self.speaker.busy else "idle")
         elif gesture.name == "stop":
             self._interrupt()
+            if self.toolbox:
+                self.toolbox.cancel_send()
             self._set_status("idle")
         elif gesture.name == "quit":
             self._interrupt()
@@ -477,6 +484,12 @@ class Core:
             print(f"[nhắn] {time.strftime('%H:%M:%S')} {text!r}")
         self.ui.user(text, voice, stt_seconds)
         normalized = text.lower().strip(" .!?")
+        if self.toolbox and self.toolbox.send_pending:
+            from .tools import CANCEL_SEND_RE
+
+            if CANCEL_SEND_RE.match(normalized) and self.toolbox.cancel_send():
+                self._speak_line("Ừ, mình không gửi nữa.")
+                return True
         if normalized in EXIT_WORDS:
             return False
         if normalized in RESET_WORDS:
@@ -505,6 +518,12 @@ class Core:
                     break
                 if kind == "reset":
                     self._reset()
+                if kind == "notice":  # kết quả việc chạy nền (vd đã gửi tin nhắn)
+                    _, icon, text, speech = event
+                    print(f"[làm] {text}")
+                    self.ui.action(icon, text)
+                    if speech:
+                        self._speak_line(speech)
                 if kind == "reminder":
                     item = event[1]
                     message = item["message"]
@@ -513,6 +532,8 @@ class Core:
                         result = self.toolbox.run_scheduled(item)
                         self.ui.action(result.icon, result.summary)
                         print(f"[hẹn] {item['action']} -> {result.summary}")
+                        if result.announce and result.reply:
+                            self._speak_line(result.reply)
                         continue
                     self.ui.reminder(message)
                     self._speak_line(f"Nhắc bạn nè: {message}")

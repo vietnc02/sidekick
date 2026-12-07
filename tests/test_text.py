@@ -200,7 +200,8 @@ def test_contact_commands_route():
     assert route_intent("nhắn tin cho Minh Thư nhé", True) == ("compose_message", {"text": "Minh Thư nhé"})  # mở chat
     for q in ["mở chat với Minh Thư", "Tìm phần chat với Minh Thư trong Facebook",
               "mở tin nhắn với Minh Thư trên messenger giúp tôi", "Sidekick ơi, mở cuộc trò chuyện với Minh Thư"]:
-        assert route_intent(q, True) == ("open_chat", {"name": "Minh Thư"}), q
+        name, args = route_intent(q, True)
+        assert name == "open_chat" and args["name"] == "Minh Thư" and args.get("app", "messenger") == "messenger", q
     assert route_intent("lưu liên hệ Minh Thư", True) == ("save_contact", {"name": "Minh Thư", "url": ""})
     assert route_intent("lưu liên hệ Minh Thư https://www.facebook.com/messages/t/123", True) == (
         "save_contact", {"name": "Minh Thư", "url": "https://www.facebook.com/messages/t/123"})
@@ -224,7 +225,7 @@ def test_contacts_fuzzy_and_clipboard(tmp_path, monkeypatch):
     for heard in ["Minh Thư", "minh thu", "minh thu"]:  # nghe nhầm / không dấu vẫn khớp
         assert box.run("open_chat", {"name": heard}).ok, heard
     assert opened == ["https://www.facebook.com/messages/t/1"] * 3
-    assert not box.run("open_chat", {"name": "Minh Anh"}).ok  # chưa lưu -> mở Messenger và hướng dẫn
+    assert not box.run("open_chat", {"name": "Hoàng Long"}).ok  # chưa lưu, không nói app -> hỏi nhắn qua app nào
     assert tools.Contacts(s.contacts_file).names() == ["Minh Thư"]  # đã lưu ra file
 
 
@@ -252,32 +253,185 @@ def test_route_system_and_media():
         assert route_intent(q, True) is None, q
 
 
-def test_compose_message(tmp_path, monkeypatch):
+def _compose_box(tmp_path, monkeypatch, outcome="sent"):
+    import sidekick.chat_send as chat_send
     import sidekick.system as system
     import sidekick.tools as tools
     from sidekick.config import Settings
 
     s = Settings()
     s.contacts_file = tmp_path / "contacts.tsv"
-    s.paste_delay_s = 0
-    clip, opened, pasted = [], [], []
-    monkeypatch.setattr(system, "write_clipboard", clip.append)
-    monkeypatch.setattr(system, "paste", lambda: pasted.append(True))
-    monkeypatch.setattr(tools.webbrowser, "open", opened.append)
-    box = tools.Toolbox(s, reminders=None)
+    calls = {"clip": [], "opened": [], "deliver": [], "notices": []}
+    monkeypatch.setattr(system, "write_clipboard", calls["clip"].append)
+    monkeypatch.setattr(tools.webbrowser, "open", calls["opened"].append)
+
+    def fake_deliver(message, *, send, cancelled, **kw):
+        calls["deliver"].append((message, send))
+        return chat_send.Outcome(outcome)
+
+    monkeypatch.setattr(chat_send, "deliver", fake_deliver)
+    box = tools.Toolbox(s, reminders=None, on_notice=lambda *a: calls["notices"].append(a))
     box.contacts.add("Minh Thư", "https://www.facebook.com/messages/t/1")
-    for text, message in [("Minh Thư là tối nay 8 giờ họp", "tối nay 8 giờ họp"),
-                          ("Minh Thư: mai mình đến muộn", "mai mình đến muộn"),
-                          ("minh thư tối nay họp", "tối nay họp")]:  # không có "là": dò tên trong danh bạ
-        r = box.run("compose_message", {"text": text})
-        assert r.ok and clip[-1] == message, (text, clip)
+    return box, calls
+
+
+def test_compose_message(tmp_path, monkeypatch):
     import time
 
-    time.sleep(0.2)
-    assert opened == ["https://www.facebook.com/messages/t/1"] * 3 and len(pasted) == 3
-    n = len(clip)
+    box, calls = _compose_box(tmp_path, monkeypatch)
+    cases = [("Minh Thư là tối nay 8 giờ họp", "tối nay 8 giờ họp"),
+             ("Minh Thư: mai mình đến muộn", "mai mình đến muộn"),
+             ("minh thư tối nay họp", "tối nay họp"),  # không có "là": dò tên trong danh bạ
+             ('Minh Thư trên messenger "ngủ ngon"', "ngủ ngon"),  # nơi gửi không lẫn vào nội dung
+             ("Minh Thư trên messenger là ngủ ngon", "ngủ ngon"),
+             ("minh thư qua zalo ngủ ngon nhé", "ngủ ngon nhé"),
+             ("trên messenger cho Minh Thư là ngủ ngon", "ngủ ngon"),
+             ('"ngủ ngon" cho Minh Thư', "ngủ ngon"),
+             ("Minh Thư “ngủ ngon”", "ngủ ngon")]
+    for text, message in cases:
+        r = box.run("compose_message", {"text": text})
+        assert r.ok and calls["clip"][-1] == message, (text, calls["clip"])
+        assert "hủy" in r.reply
+    time.sleep(0.3)
+    assert calls["opened"] == ["https://www.facebook.com/messages/t/1"] * len(cases)
+    assert [m for m, _ in calls["deliver"]] == [m for _, m in cases]
+    assert all(send for _, send in calls["deliver"])
+    assert calls["notices"][-1][0] == "✅"
+    n = len(calls["clip"])
     assert box.run("compose_message", {"text": "Minh Thư"}).ok  # không có nội dung -> chỉ mở chat
-    assert box.run("compose_message", {"text": "Minh Thư nhé"}).ok and len(clip) == n  # "nhé" không phải tin nhắn
+    assert box.run("compose_message", {"text": "Minh Thư nhé"}).ok and len(calls["clip"]) == n  # "nhé" không phải tin nhắn
+    from sidekick.tools import route_intent
+
+    assert route_intent('nhắn tin cho Minh Thư trên messenger "ngủ ngon"', True)[0] == "compose_message"
+
+
+def test_compose_message_paste_only_and_failures(tmp_path, monkeypatch):
+    import time
+
+    box, calls = _compose_box(tmp_path, monkeypatch, outcome="failed")
+    box.settings.auto_send_message = False
+    r = box.run("compose_message", {"text": "Minh Thư là ngủ ngon"})
+    assert "Enter" in r.reply
+    time.sleep(0.3)
+    assert calls["deliver"] == [("ngủ ngon", False)]
+    icon, text, speech = calls["notices"][-1]
+    assert icon == "✋" and "copy sẵn" in speech  # không gửi được thì nói rõ, không im lặng
+
+
+def test_cancel_send():
+    from sidekick.tools import CANCEL_SEND_RE
+
+    for t in ["hủy", "huỷ gửi", "thôi đừng gửi", "không gửi nữa", "khoan", "dừng lại", "đừng gửi nhé", "cancel"]:
+        assert CANCEL_SEND_RE.match(t), t
+    for t in ["hủy lời nhắc 9 giờ", "không biết", "thôi mở youtube"]:
+        assert not CANCEL_SEND_RE.match(t), t
+
+
+def test_cancel_pending_send(tmp_path, monkeypatch):
+    import threading
+    import time
+
+    import sidekick.chat_send as chat_send
+
+    box, calls = _compose_box(tmp_path, monkeypatch)
+    started = threading.Event()
+
+    def slow_deliver(message, *, cancelled, **kw):
+        started.set()
+        while not cancelled():
+            time.sleep(0.01)
+        return chat_send.Outcome("cancelled")
+
+    monkeypatch.setattr(chat_send, "deliver", slow_deliver)
+    box.run("compose_message", {"text": "Minh Thư là ngủ ngon"})
+    assert started.wait(1) and box.send_pending
+    assert box.cancel_send() and not box.send_pending
+    time.sleep(0.2)
+    assert calls["notices"][-1][0] == "🚫"
+    assert not box.cancel_send()  # không còn gì để hủy
+
+
+class _FakeComposer:
+    def __init__(self, value=""):
+        self.value = value
+
+    def GetValuePattern(self):
+        return type("V", (), {"Value": self.value})()
+
+    def GetRuntimeId(self):
+        return (1, 2)
+
+    def SetFocus(self):
+        pass
+
+
+class _FakeWin:
+    NativeWindowHandle = 42
+
+    def SetActive(self):
+        pass
+
+
+def _fake_uia(monkeypatch, composer, foreground=42):
+    import contextlib
+    import sys
+    import types
+
+    import sidekick.chat_send as chat_send
+
+    auto = types.ModuleType("uiautomation")
+    auto.UIAutomationInitializerInThread = contextlib.nullcontext
+    auto.GetForegroundWindow = lambda: foreground() if callable(foreground) else foreground
+    auto.GetFocusedControl = lambda: composer
+    monkeypatch.setitem(sys.modules, "uiautomation", auto)
+    monkeypatch.setattr(chat_send, "_browser_window", lambda a, prefer_title: _FakeWin())
+    monkeypatch.setattr(chat_send, "_find_composer", lambda a, w: composer)
+    monkeypatch.setattr(chat_send.time, "sleep", lambda s: None)
+
+
+def _run_deliver(composer, **kw):
+    from sidekick.chat_send import deliver
+
+    sent = []
+
+    def paste():
+        composer.value += "ngủ ngon"
+
+    def enter():
+        sent.append(composer.value)
+        composer.value = ""
+
+    args = dict(send=True, countdown_s=0.3, timeout_s=1, cancelled=lambda: False, paste=paste, press_enter=enter)
+    args.update(kw)
+    return deliver("ngủ ngon", **args), sent
+
+
+def test_deliver_sends_only_when_verified(monkeypatch):
+    c = _FakeComposer()
+    _fake_uia(monkeypatch, c)
+    out, sent = _run_deliver(c)
+    assert out.status == "sent" and sent == ["ngủ ngon"]
+
+    c = _FakeComposer("bản nháp dở")  # ô đang có chữ của người dùng: không đụng vào
+    _fake_uia(monkeypatch, c)
+    out, sent = _run_deliver(c)
+    assert out.status == "failed" and sent == [] and c.value == "bản nháp dở"
+
+    c = _FakeComposer()  # người dùng chuyển sang cửa sổ khác trong lúc đếm ngược
+    windows = iter([42, 42] + [7] * 50)  # đưa lên trên + kiểm tra lúc dán: đúng cửa sổ; sau đó: cửa sổ khác
+    _fake_uia(monkeypatch, c, foreground=lambda: next(windows))
+    out, sent = _run_deliver(c)
+    assert out.status == "pasted" and sent == []
+
+    c = _FakeComposer()
+    _fake_uia(monkeypatch, c)
+    out, sent = _run_deliver(c, cancelled=lambda: c.value == "ngủ ngon")  # hủy sau khi đã dán
+    assert out.status == "cancelled" and sent == []
+
+    c = _FakeComposer()
+    _fake_uia(monkeypatch, c)
+    out, sent = _run_deliver(c, send=False)
+    assert out.status == "pasted" and sent == [] and c.value == "ngủ ngon"
 
 
 def test_youth_english_words_restored():
@@ -402,8 +556,8 @@ def test_schedule_bare_time_and_durations():
     assert route_intent('23h57 lên youtube tìm "bomman" và mở video đầu tiên', True)[0] == "schedule_action"
     assert route_intent("10 phút nữa chụp màn hình", True)[0] == "schedule_action"
     # "9 giờ" là 9 giờ đúng, không phải 9 tiếng nữa
-    when = parse_when("9 giờ")
-    assert (when.hour, when.minute) == (9, 0)
+    when = parse_when("9 giờ")  # 9 giờ sáng hoặc 9 giờ tối, tùy cái nào tới trước
+    assert (when.hour % 12, when.minute) == (9, 0)
     assert route_intent("3 người mở cửa", True) is None
 
 
@@ -534,3 +688,144 @@ def test_speaker_stop_drops_queued_sentences(monkeypatch):
     sp.say("Câu mới.")  # sau khi dừng vẫn đọc tiếp được
     sp.wait()
     assert [e for e in log if e[0] == "play"][-1][1] == 1
+
+
+def test_schedule_message(tmp_path, monkeypatch):
+    import time
+
+    from sidekick.tools import Reminders, route_intent
+
+    for t in ['2 phút nữa nhắn tin cho Minh Thư là " iu ebe"', "sau 5 phút nhắn Minh Thư là ngủ ngon",
+              "23h nhắn tin cho Minh Thư ngủ ngon", 'nhắn Minh Thư "ngủ ngon" lúc 23h']:
+        assert route_intent(t, True)[0] == "schedule_action", t
+    # giờ nằm trong nội dung tin nhắn thì gửi ngay, không hẹn giờ
+    assert route_intent("nhắn Minh Thư là mình về lúc 8 giờ", True)[0] == "compose_message"
+    assert route_intent("gửi file cho Minh Thư lúc 9 giờ", True) is None  # "gửi file" không phải nhắn tin
+    assert route_intent("nhắc tôi 2 phút nữa nhắn tin cho Minh Thư", True) != ("open_chat", {"name": "Minh Thư"})
+
+    box, calls = _compose_box(tmp_path, monkeypatch)
+    box.reminders = Reminders(tmp_path / "reminders.json", on_due=lambda r: None)
+    _, args = route_intent('2 phút nữa nhắn tin cho Minh Thư là " iu ebe"', True)
+    r = box.run("schedule_action", args)
+    assert r.ok and 'gửi "iu ebe" cho Minh Thư' in r.reply, r.reply
+    item = box.reminders.items[-1]
+    assert item["action"] == args["command"]
+    result = box.run_scheduled(item)  # tới giờ: gửi như bình thường, và đọc to để kịp hủy
+    assert result.announce and "hủy" in result.reply
+    time.sleep(0.3)
+    assert calls["deliver"][-1] == ("iu ebe", True)
+    # người chưa có trong danh bạ: báo ngay lúc hẹn, không đợi tới giờ mới thất bại
+    r = box.run("schedule_action", {"command": "nhắn tin cho Lan là ok", "at_time": args["at_time"]})
+    assert not r.ok and "danh bạ" in r.summary
+
+
+def test_daily_schedule_routing():
+    from sidekick.tools import route_intent
+
+    for t in ["10h tối hàng ngày mở youtube xem bomman", "hàng ngày 10h tối mở youtube xem bomman",
+              "mỗi tối 10h mở youtube xem bomman", "tối nào cũng 10 giờ mở youtube xem bomman",
+              "lên lịch 22h hằng ngày mở youtube tìm bomman"]:
+        name, args = route_intent(t, True)
+        assert name == "schedule_action" and args["repeat"] == "daily" and args["at_time"].endswith("22:00"), t
+        assert "bomman" in args["command"]
+    name, args = route_intent("nhắc tôi uống thuốc lúc 9 giờ tối hàng ngày", True)
+    assert name == "set_reminder" and args["repeat"] == "daily" and args["at_time"].endswith("21:00")
+    assert route_intent("hàng ngày mở youtube", True)[0] == "repeat_needs_time"  # thiếu giờ: hỏi lại, không mở ngay
+    assert route_intent("mỗi ngày mình nên ngủ mấy tiếng", True) is None
+    assert "repeat" not in route_intent("10h tối mở youtube xem bomman", True)[1]
+
+
+def test_daily_schedule_repeats(tmp_path):
+    import threading
+    import time
+    from datetime import datetime, timedelta
+
+    from sidekick.tools import Reminders
+
+    fired = []
+    rem = Reminders(tmp_path / "reminders.json", on_due=fired.append)
+    now = datetime.now().replace(microsecond=0)
+    rem.add("Phát bomman trên YouTube", now - timedelta(seconds=1), action="mở youtube xem bomman", repeat="daily")
+    rem.add("Lượt đã lỡ", now - timedelta(hours=1), action="chụp màn hình", repeat="daily")  # máy tắt lúc tới giờ
+    rem.add("Một lần", now - timedelta(seconds=1))
+    stop = threading.Event()
+    rem.start(stop)
+    time.sleep(1.6)
+    stop.set()
+    assert [r["message"] for r in fired] == ["Phát bomman trên YouTube", "Một lần"]  # lượt lỡ 1 tiếng không làm bù
+    left = {r["message"]: datetime.fromisoformat(r["due"]) for r in rem.pending()}
+    assert set(left) == {"Phát bomman trên YouTube", "Lượt đã lỡ"}  # việc hằng ngày vẫn còn, việc một lần thì hết
+    assert left["Phát bomman trên YouTube"] == now - timedelta(seconds=1) + timedelta(days=1)
+    assert left["Lượt đã lỡ"] > now
+
+
+def test_daily_schedule_reply(tmp_path, monkeypatch):
+    from sidekick.tools import Reminders, route_intent
+
+    box, _ = _compose_box(tmp_path, monkeypatch)
+    box.reminders = Reminders(tmp_path / "reminders.json", on_due=lambda r: None)
+    r = box.run(*route_intent("10h tối hàng ngày mở youtube xem bomman", True))
+    assert r.ok and "10 giờ tối hằng ngày" in r.reply and "bomman" in r.reply, r.reply
+    assert box.reminders.items[0]["repeat"] == "daily"
+    assert "hằng ngày" in box.run("list_reminders", {}).reply
+
+
+def test_chat_app_routing():
+    from sidekick.tools import route_intent
+
+    cases = {
+        "mở zalo tìm tin nhắn với Bin": ("open_chat", {"name": "Bin", "app": "zalo"}),
+        "mở zalo rồi nhắn cho Lan là alo": ("compose_message", {"text": "Lan là alo", "app": "zalo"}),
+        "nhắn tin cho Lan trên zalo là tối nay đi ăn": ("compose_message", {"text": "Lan là tối nay đi ăn", "app": "zalo"}),
+        "nhắn zalo cho Lan là alo": ("compose_message", {"text": "Lan là alo", "app": "zalo"}),
+        "gửi tin qua telegram cho Nam là ok": ("compose_message", {"text": "Nam là ok", "app": "telegram"}),
+        "chat với Nam trên discord": ("open_chat", {"name": "Nam", "app": "discord"}),
+        "vào discord nhắn cho Nam là vào game": ("compose_message", {"text": "Nam là vào game", "app": "discord"}),
+        # tên app nằm trong nội dung tin nhắn thì không phải app để gửi
+        "nhắn Lan là vào discord đi": ("compose_message", {"text": "Lan là vào discord đi"}),
+    }
+    for t, expected in cases.items():
+        assert route_intent(t, True) == expected, t
+    assert route_intent("mở zalo", True)[0] == "open_target"  # chỉ mở app, không nhắn ai
+    assert route_intent("vào zalo tìm Bin", True) == ("open_chat", {"name": "Bin", "app": "zalo"})
+    assert route_intent("mở steam tìm cs2", True)[0] != "open_chat"  # Steam không phải app chat
+
+
+def test_compose_in_other_app(tmp_path, monkeypatch):
+    import time
+
+    import sidekick.chat_send as chat_send
+    import sidekick.tools as tools
+
+    box, calls = _compose_box(tmp_path, monkeypatch)
+    launched, in_app = [], []
+    monkeypatch.setattr(tools.os, "startfile", launched.append)
+    monkeypatch.setattr(tools, "resolve_chat_app", lambda app: tools.ChatApp(
+        "Zalo", tools.re.compile("zalo", tools.re.I), "app", "C:/Zalo.lnk", ("zalo.me",)) if app == "zalo" else None)
+
+    def fake_in_app(name, message, *, title_re, send, **kw):
+        in_app.append((name, message, title_re.pattern, send))
+        return chat_send.Outcome("sent" if message else "opened", name)
+
+    monkeypatch.setattr(chat_send, "deliver_in_app", fake_in_app)
+    r = box.run("compose_message", {"text": "Lan là tối nay đi ăn", "app": "zalo"})
+    assert r.ok and "Zalo" in r.reply and calls["clip"][-1] == "tối nay đi ăn"
+    r = box.run("open_chat", {"name": "Minh Thư", "app": "zalo"})  # có link Messenger nhưng bạn nói Zalo: tìm trong Zalo
+    assert r.ok and "Zalo" in r.reply
+    time.sleep(0.3)
+    assert launched == ["C:/Zalo.lnk"] * 2
+    assert in_app == [("Lan", "tối nay đi ăn", "zalo", True), ("Minh Thư", "", "zalo", False)]
+    assert calls["notices"][-1][0] == "💬"
+    # không nói app và chưa có trong danh bạ: hỏi lại, không tự mở Messenger
+    r = box.run("compose_message", {"text": "Lan là alo"})
+    assert not r.ok and "app nào" in r.reply and calls["opened"] == []
+    assert not box.run("open_chat", {"name": "Lan", "app": "khôngcóapp"}).ok
+
+
+def test_placeholder_counts_as_empty():
+    from sidekick.chat_send import _read
+
+    assert _read(_FakeComposer("Nhập @, tin nhắn tới Bin")) == ""  # Zalo trả chữ mờ gợi ý khi ô trống
+    assert _read(_FakeComposer("Aa")) == ""
+    assert _read(_FakeComposer("ngủ ngon")) == "ngủ ngon"
+    assert _read(_FakeComposer("Message me later"), keep="Message me later") == "Message me later"

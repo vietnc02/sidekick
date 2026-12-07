@@ -93,13 +93,13 @@ Nhóm thứ hai chỉ chạy qua router, vì đây là những việc cần chí
 
 - **Phát YouTube:** lấy đúng video ID từ trang kết quả, không đoán.
 - **Lên lịch hành động:** đến giờ, Sidekick tự mở app, phát video, chụp màn hình…
-- **Soạn tin nhắn:** mở đúng cuộc trò chuyện và dán sẵn nội dung, nhưng không bao giờ tự bấm gửi.
+- **Gửi tin nhắn:** qua link trong danh bạ hoặc qua bất kỳ app chat nào bạn nói tên ("trên Zalo", "qua Telegram"); không nói app mà người đó chưa có trong danh bạ thì Sidekick hỏi lại chứ không tự chọn Messenger. Nó mở đúng cuộc trò chuyện, tìm ô soạn tin qua UI Automation của Windows, dán rồi đọc lại xem ô có đúng nội dung không. Chỉ khi mọi thứ khớp, Sidekick mới đếm ngược 3 giây rồi bấm Enter. Trong lúc đó bạn nói "hủy" là dừng. Nếu ô chat đang có bản nháp, bạn vừa chuyển sang cửa sổ khác hoặc không đọc lại được ô, nó dừng ở bước dán sẵn và để bạn tự gửi, chứ không gửi "nhắm mắt".
 - **Điều khiển máy:** nhạc, volume, screenshot, khóa máy, hẹn shutdown (luôn chừa ít nhất một phút để kịp hủy).
 - **Dạy từ mới** cho phần nhận dạng giọng nói.
 
 ### Security & privacy
 
-Mọi thứ của bạn, gồm giọng nói, tài liệu, ghi chú, danh bạ và lịch hẹn, đều ở lại trên máy. Các file cá nhân nằm trong `.gitignore` nên không bao giờ bị đẩy lên GitHub. Sidekick chỉ được mở app, folder và link web. Nó không chạy shell command tùy ý, không xóa hay sửa file, và không tự gửi tin nhắn thay bạn. Nếu muốn hoàn toàn offline, đặt `allow_internet = false` để tắt search web và thời tiết.
+Mọi thứ của bạn, gồm giọng nói, tài liệu, ghi chú, danh bạ và lịch hẹn, đều ở lại trên máy. Các file cá nhân nằm trong `.gitignore` nên không bao giờ bị đẩy lên GitHub. Sidekick chỉ được mở app, folder và link web. Nó không chạy shell command tùy ý và không xóa hay sửa file. Tin nhắn chỉ được gửi tới người có trong danh bạ, sau khi đã kiểm tra nội dung và cho bạn vài giây để hủy (muốn tự bấm Enter thì đặt `auto_send_message = false`). Nếu muốn hoàn toàn offline, đặt `allow_internet = false` để tắt search web và thời tiết.
 
 ### Source map
 
@@ -113,6 +113,7 @@ Mọi thứ của bạn, gồm giọng nói, tài liệu, ghi chú, danh bạ v�
 | `gestures.py` | Nhận diện cử chỉ |
 | `app.py` · `ui/index.html` | Cửa sổ chat |
 | `hotkey.py` · `system.py` | Phím tắt toàn cục và điều khiển Windows |
+| `chat_send.py` | Tìm ô soạn tin trong trình duyệt, dán, kiểm tra rồi gửi tin nhắn |
 | `config.py` | Toàn bộ settings, override trong `config.toml` |
 
 ## Yêu cầu
@@ -195,14 +196,16 @@ Cứ nói tự nhiên hoặc nhắn tin:
 | "Mở thư mục Downloads" | 📂 Mở thư mục |
 | "Tìm giúp mình giá vàng hôm nay", "tin tức công nghệ mới nhất" | 🔎 Tìm trên web (DuckDuckGo) và tóm tắt, kèm nguồn |
 | "Thời tiết Hà Nội thế nào?" | 🌤️ Thời tiết hiện tại và trong ngày (wttr.in) |
-| "Nhắn Minh Thư là tối nay 8 giờ họp" | ✉️ Mở chat với Minh Thư và dán sẵn tin nhắn; bạn xem lại rồi tự bấm Enter để gửi |
+| "Nhắn Minh Thư là tối nay 8 giờ họp", 'nhắn tin cho Minh Thư trên messenger "ngủ ngon"' | ✉️ Mở chat, dán, kiểm tra rồi tự gửi sau 3 giây. Nói "hủy" hoặc bấm dừng để không gửi |
 | "Bài tiếp theo", "bài trước", "dừng nhạc", "phát tiếp nhạc" | ⏯️ Điều khiển YouTube, Spotify... đang phát (như phím media) |
 | "Tăng/giảm âm lượng", "âm lượng 50%", "tắt tiếng" | 🔊 Chỉnh âm lượng máy |
 | "Chụp màn hình", "khóa máy" | 📸 Lưu ảnh vào Ảnh/Screenshots · 🔒 khóa máy |
 | "Tắt máy sau 30 phút", "khởi động lại máy", "hủy tắt máy" | ⏻ Hẹn giờ tắt/khởi động lại (luôn chừa ít nhất 1 phút để kịp hủy) |
-| "Lên lịch 11h45 mở YouTube tìm bomman", "mở Zalo lúc 9 giờ", "sau 10 phút chụp màn hình" | 🗓️ Hẹn giờ để Sidekick tự làm việc đó (mở app/web, tìm kiếm, phát nhạc, âm lượng, chụp màn hình, khóa máy). Xem/hủy như lời nhắc. Sidekick phải đang chạy lúc tới giờ |
+| "Lên lịch 11h45 mở YouTube tìm bomman", "mở Zalo lúc 9 giờ", "2 phút nữa nhắn Minh Thư là ngủ ngon" | 🗓️ Hẹn giờ để Sidekick tự làm việc đó (mở app/web, tìm kiếm, phát nhạc, âm lượng, chụp màn hình, khóa máy, gửi tin nhắn). Xem/hủy như lời nhắc. Sidekick phải đang chạy lúc tới giờ |
+| "10h tối hàng ngày mở YouTube xem bomman", "mỗi sáng 7h mở Zalo", "nhắc tôi uống thuốc 9 giờ tối hàng ngày" | 🔁 Việc lặp lại hằng ngày: làm xong tự dời sang hôm sau. Nếu lúc tới giờ máy đang tắt thì bỏ lượt đó, không làm bù. Xóa bằng nút 🗑 trong bảng lịch hẹn |
 | "Sửa từ đét lai thành deadline", "dạy từ chiu là chill" | 🧠 Dạy Sidekick nghe đúng một từ nó hay nghe nhầm (lưu ở `data/learned_words.tsv`) |
 | "Mở chat với Minh Thư", "nhắn tin cho Minh Thư" | 💬 Mở thẳng cuộc trò chuyện (Messenger, Zalo web, Teams...) từ danh bạ |
+| "Nhắn Lan trên Zalo là tối nay đi ăn", "mở Telegram tìm tin nhắn với Nam", "chat với Nam trên Discord" | 📱 Nhắn qua app bất kỳ (Zalo, Telegram, Discord, Teams, WhatsApp... hoặc app chat nào đã cài): mở app, tìm tên người trong ô tìm kiếm của app, kiểm tra tên trên đầu khung chat rồi mới dán và gửi. Tên chỉ khớp một phần hoặc có nhiều người trùng tên thì không tự gửi |
 | Copy link cuộc trò chuyện rồi nói "lưu liên hệ Minh Thư" | 📇 Lưu vào danh bạ `data/contacts.tsv` (một lần cho mỗi người) |
 | "Ghi chú giúp mình: mật khẩu wifi phòng họp là ..." | 📝 Lưu vào `data/notes.md`, sau này hỏi lại được |
 | Bấm 📎 chọn file PDF / Word / TXT | 📚 Đọc tài liệu vào kho kiến thức để hỏi đáp về nội dung |

@@ -11,7 +11,7 @@ from pathlib import Path
 # Mã phím ảo của Windows
 VK_VOLUME_MUTE, VK_VOLUME_DOWN, VK_VOLUME_UP = 0xAD, 0xAE, 0xAF
 VK_MEDIA_NEXT, VK_MEDIA_PREV, VK_MEDIA_STOP, VK_MEDIA_PLAY_PAUSE = 0xB0, 0xB1, 0xB2, 0xB3
-VK_CONTROL, VK_V = 0x11, 0x56
+VK_CONTROL, VK_V, VK_RETURN = 0x11, 0x56, 0x0D
 KEYEVENTF_KEYUP = 0x2
 NO_WINDOW = getattr(subprocess, "CREATE_NO_WINDOW", 0)
 
@@ -116,4 +116,8 @@ def write_clipboard(text: str) -> None:
 
 def paste() -> None:
     hotkey(VK_CONTROL, VK_V)
+
+
+def press_enter() -> None:
+    press(VK_RETURN)
 

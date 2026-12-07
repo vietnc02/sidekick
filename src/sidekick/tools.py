@@ -39,6 +39,7 @@ class ToolResult:
     summary: str  # một dòng ngắn cho người dùng
     reply: str = ""  # câu trả lời nói ngay khi lệnh được xử lý trực tiếp (không qua LLM)
     ok: bool = True
+    announce: bool = False  # lệnh hẹn giờ tới giờ chạy: vẫn đọc to reply (vd "gửi sau 3 giây, nói hủy nếu đổi ý")
 
 
 # ---------------------------------------------------------------- nhắc việc
@@ -63,10 +64,12 @@ class Reminders:
         self.path.parent.mkdir(parents=True, exist_ok=True)
         self.path.write_text(json.dumps(self.items, ensure_ascii=False, indent=1), encoding="utf-8")
 
-    def add(self, message: str, due: datetime, action: str | None = None) -> dict:
+    def add(self, message: str, due: datetime, action: str | None = None, repeat: str | None = None) -> dict:
         item = {"id": uuid.uuid4().hex[:6], "message": message, "due": due.isoformat(timespec="seconds")}
         if action:
             item["action"] = action  # lệnh hẹn giờ: tới giờ Sidekick tự làm (vd "mở YouTube tìm bomman")
+        if repeat:
+            item["repeat"] = repeat  # "daily": làm xong tự dời sang cùng giờ hôm sau
         with self._lock:
             self.items.append(item)
             self.items.sort(key=lambda r: r["due"])
@@ -102,11 +105,17 @@ class Reminders:
     def start(self, stop: threading.Event) -> None:
         def loop():
             while not stop.wait(1.0):
-                now = datetime.now().isoformat(timespec="seconds")
+                now = datetime.now()
+                stamp = now.isoformat(timespec="seconds")
                 with self._lock:
-                    due = [r for r in self.items if r["due"] <= now]
+                    due = [r for r in self.items if r["due"] <= stamp]
                     if due:
                         self.items = [r for r in self.items if r not in due]
+                        for r in [r for r in due if r.get("repeat")]:
+                            self.items.append(self._next_round(r, now))
+                            if now - datetime.fromisoformat(r["due"]) > REPEAT_LATE_LIMIT:
+                                due.remove(r)  # máy tắt lúc tới giờ: bỏ lượt đã lỡ, không làm bù lúc vừa mở máy
+                        self.items.sort(key=lambda r: r["due"])
                         self._save()
                 if due:
                     self.on_change()
@@ -114,6 +123,18 @@ class Reminders:
                     self.on_due(r)
 
         threading.Thread(target=loop, daemon=True).start()
+
+    @staticmethod
+    def _next_round(item: dict, now: datetime) -> dict:
+        """Lượt tiếp theo của việc lặp lại hằng ngày: cùng giờ, ngày gần nhất sau bây giờ."""
+        due = datetime.fromisoformat(item["due"])
+        while due <= now:
+            due += timedelta(days=1)
+        return {**item, "due": due.isoformat(timespec="seconds")}
+
+
+# Việc hằng ngày bị lỡ quá lâu (máy tắt, Sidekick không chạy) thì bỏ lượt đó
+REPEAT_LATE_LIMIT = timedelta(minutes=10)
 
 
 def parse_due(in_minutes: float | None, at_time: str | None) -> datetime:
@@ -143,7 +164,7 @@ def fmt_due(due: datetime) -> str:
     return f"{due:%H:%M} {day}"
 
 
-def fmt_spoken(due: datetime) -> str:
+def fmt_spoken(due: datetime, with_day: bool = True) -> str:
     """Giờ để đọc thành tiếng, đúng buổi: '1 giờ 8 phút sáng', '8 giờ tối mai'."""
     h, m = due.hour, due.minute
     part = "sáng" if h < 11 else "trưa" if h < 13 else "chiều" if h < 18 else "tối"
@@ -151,6 +172,8 @@ def fmt_spoken(due: datetime) -> str:
     h12 = 12 if h12 == 0 else h12
     text = f"{h12} giờ" + (" rưỡi" if m == 30 else f" {m} phút" if m else "") + f" {part}"
     days = (due.date() - datetime.now().date()).days
+    if not with_day:
+        return text
     return text + ("" if days == 0 else " mai" if days == 1 else f" ngày {due:%d/%m}")
 
 
@@ -713,14 +736,136 @@ def clean_name(name: str) -> str:
 
 # "nhắn Minh Thư là tối nay 8 giờ họp", "gửi tin nhắn cho Minh Thư: mai mình đến muộn"
 COMPOSE_RE = re.compile(
-    r"^(?:hãy\s+)?(?:gửi tin nhắn|soạn tin nhắn|nhắn tin|soạn tin|gửi tin|nhắn|gửi)"
-    r"(?:\s+(?:giúp|hộ)(?:\s+(?:mình|tôi|tớ|tao))?)?\s+(?:cho|tới|đến|với)?\s*(?P<rest>.+)$",
+    r"^(?:hãy\s+)?(?:(?:gửi tin nhắn|soạn tin nhắn|nhắn tin|soạn tin|gửi tin|nhắn)"
+    r"(?:\s+(?:giúp|hộ)(?:\s+(?:mình|tôi|tớ|tao))?)?\s+(?:cho|tới|đến|với)?"
+    r"|gửi(?:\s+(?:giúp|hộ)(?:\s+(?:mình|tôi|tớ|tao))?)?\s+(?:cho|tới|đến))\s*(?P<rest>.+)$",
     re.IGNORECASE,
 )
 MESSAGE_SEP_RE = re.compile(r"^(?P<name>.+?)\s*(?:\s(?:là|rằng|nói là|bảo là|với nội dung|nội dung)\s|:\s*)(?P<msg>.+)$", re.IGNORECASE)
+# Nội dung để trong ngoặc kép: 'Minh Thư trên messenger "ngủ ngon"'
+QUOTED_MESSAGE_RE = re.compile(r"[\"“”«»](?P<msg>[^\"“”«»]+)[\"“”«»]")
+# "trên messenger", "qua zalo"... ở đầu phần còn lại: là nơi gửi, không phải tên người hay nội dung
+_PLATFORM_RE = re.compile(
+    r"^(?:(?:trên|qua|bằng|ở|vào)\s+(?:facebook|messenger|mess|zalo|teams|whatsapp|telegram|discord)\s*)+(?:cho|tới|đến|với)?\s*",
+    re.IGNORECASE,
+)
+_MSG_LEAD_RE = re.compile(r"^(?:là|rằng|nói là|bảo là|với nội dung|nội dung|:)\s*", re.IGNORECASE)
+# Câu hủy gửi khi đang đếm ngược: "hủy", "thôi đừng gửi", "không gửi nữa"
+CANCEL_SEND_RE = re.compile(
+    r"^(?:(?:hủy|huỷ|thôi|khoan|dừng|đừng|không|khỏi|stop|cancel)(?:\s+(?:gửi|nhắn|tin nhắn|tin|đã|nữa|lại|đi|nhé|nha|thôi|đừng|cancel))*)$",
+    re.IGNORECASE,
+)
+
+
+# ---------------------------------------------------------------- nhắn tin qua app bất kỳ
+@dataclass
+class ChatApp:
+    label: str  # tên hiển thị: "Zalo"
+    title_re: re.Pattern  # nhận ra cửa sổ của app theo tiêu đề
+    kind: str  # "app" (app cài trên máy) | "site" (mở trên trình duyệt)
+    dest: str  # đường dẫn app hoặc địa chỉ web
+    hosts: tuple[str, ...] = ()  # link danh bạ thuộc app này (vd "facebook.com/messages")
+
+
+# App chat quen: tên gọi -> (tên hiển thị, tiêu đề cửa sổ, trang web dự phòng khi máy không cài app, tên miền link chat)
+KNOWN_CHAT_APPS = {
+    "messenger": ("Messenger", r"messenger|facebook", "https://www.facebook.com/messages/", ("facebook.com", "messenger.com", "m.me")),
+    "zalo": ("Zalo", r"zalo", "https://chat.zalo.me", ("zalo.me",)),
+    "telegram": ("Telegram", r"telegram", "https://web.telegram.org", ("t.me", "telegram.org")),
+    "discord": ("Discord", r"discord", "https://discord.com/channels/@me", ("discord.com",)),
+    "teams": ("Microsoft Teams", r"teams", "https://teams.microsoft.com", ("teams.microsoft.com", "msteams:")),
+    "whatsapp": ("WhatsApp", r"whatsapp", "https://web.whatsapp.com", ("whatsapp.com", "wa.me")),
+    "instagram": ("Instagram", r"instagram", "https://www.instagram.com/direct/inbox/", ("instagram.com",)),
+    "slack": ("Slack", r"slack", "https://app.slack.com", ("slack.com",)),
+    "skype": ("Skype", r"skype", "https://web.skype.com", ("skype.com",)),
+    "line": ("LINE", r"^line$", "", ()),
+    "viber": ("Viber", r"viber", "", ()),
+    "signal": ("Signal", r"signal", "", ()),
+}
+CHAT_APP_ALIASES = {"facebook": "messenger", "fb": "messenger", "mess": "messenger", "face": "messenger",
+                    "microsoft teams": "teams", "ms teams": "teams", "tele": "telegram", "insta": "instagram",
+                    "ig": "instagram", "what app": "whatsapp", "whats app": "whatsapp", "da lô": "zalo"}
+
+
+def resolve_chat_app(word: str) -> ChatApp | None:
+    """'zalo', 'Tele', 'microsoft teams', hoặc tên một app bất kỳ đã cài trên máy -> cách mở app đó để nhắn tin."""
+    key = re.sub(r"\s+", " ", word.lower().strip(" .,!?"))
+    key = re.sub(r"^(?:app|ứng dụng)\s+", "", key)
+    key = APP_SOUNDS.get(key, key)
+    key = CHAT_APP_ALIASES.get(key, key)
+    if key in KNOWN_CHAT_APPS:
+        label, title, web, hosts = KNOWN_CHAT_APPS[key]
+        app = None if key == "messenger" else find_app(key, fuzzy=False)  # Messenger: bản máy tính đã ngừng, dùng web
+        if app is not None:
+            return ChatApp(label, re.compile(title, re.IGNORECASE), "app", app.target, hosts)
+        if web:
+            return ChatApp(label, re.compile(title, re.IGNORECASE), "site", web, hosts)
+        return None
+    found = resolve_target(key, exact_only=True)
+    if found and found[0] == "app":  # app chat khác đã cài trên máy: nhận cửa sổ theo chữ đầu trong tên app
+        first = re.escape(found[1].split()[0])
+        return ChatApp(found[1], re.compile(first, re.IGNORECASE), "app", found[2])
+    return None
+
+
+_CHAT_VERB = r"(?:tìm|nhắn|gửi|soạn|chat|mở|vào|xem|trò chuyện|liên lạc|ib|inbox)"
+_APP_WORDS = r"(?:app\s+|ứng dụng\s+)?(?P<app>[\w.]+(?:\s+[\w.]+)?)"
+CHAT_APP_PATTERNS = [
+    # "mở Zalo (rồi/và) tìm tin nhắn với Bin", "vào Telegram nhắn cho Lan là ..."
+    re.compile(rf"^(?:hãy\s+)?(?:mở|vào|lên|bật|dùng)\s+{_APP_WORDS}\s*,?\s+(?:rồi\s+|và\s+|để\s+)?(?={_CHAT_VERB}(?!\w))", re.IGNORECASE),
+    # "nhắn tin cho Lan trên Zalo là ...", "gửi qua Telegram cho Lan ..."
+    re.compile(rf"\s+(?:trên|qua|bằng|ở|vào|dùng)\s+{_APP_WORDS}(?=\s|$|[,.:])", re.IGNORECASE),
+    # "nhắn Zalo cho Lan là ...", "chat Discord với Nam"
+    re.compile(rf"^(?:nhắn tin|nhắn|gửi tin|chat)\s+{_APP_WORDS}(?=\s+(?:cho|tới|đến|với)\s)", re.IGNORECASE),
+]
+
+
+def _inside_message(t: str, pos: int) -> bool:
+    """Vị trí pos nằm trong phần nội dung tin nhắn (sau 'là', ':' hoặc trong ngoặc kép chưa đóng)?"""
+    head = t[:pos] + " "
+    quotes = len(re.findall(r"[\"“”«»]", head))
+    if quotes:
+        return quotes % 2 == 1
+    return bool(re.search(r"\s(?:là|rằng|nói là|bảo là|nội dung)\s|:", head, re.IGNORECASE))
+
+
+def split_chat_app(t: str) -> tuple[str, str] | None:
+    """Tách tên app khỏi câu nhắn tin: 'nhắn Lan trên Zalo là alo' -> ('zalo', 'nhắn Lan là alo'). Không có -> None."""
+    for pattern in CHAT_APP_PATTERNS:
+        for m in pattern.finditer(t):
+            if pattern is CHAT_APP_PATTERNS[1] and _inside_message(t, m.start()):
+                continue  # "nhắn Lan là vào Discord đi": "vào Discord" là nội dung tin, không phải app để gửi
+            words = m.group("app").split()
+            for n in (len(words), 1):  # thử "microsoft teams" rồi tới "microsoft"
+                name = " ".join(words[:n])
+                if resolve_chat_app(name) is not None:
+                    start, end = m.start("app"), m.start("app") + len(name)
+                    head = t[: m.start()] if pattern is not CHAT_APP_PATTERNS[2] else t[:start]
+                    tail = t[end:] if pattern is not CHAT_APP_PATTERNS[0] else t[m.end():]
+                    rest = re.sub(r"\s+", " ", f"{head} {tail}").strip(" ,.")
+                    return name, rest
+    return None
+
+
+REMIND_LEAD_RE = re.compile(r"^(?:hãy\s+)?(?:nhắc|đặt nhắc|nhắc nhở)(?!\w)", re.IGNORECASE)
 
 
 def find_contact_command(t: str) -> tuple[str, dict] | None:
+    # "nhắn Lan trên Zalo là ...", "mở Telegram tìm tin nhắn với Nam": nhắn tin qua đúng app đó
+    if (split := split_chat_app(t)) and not REMIND_LEAD_RE.match(t):
+        app, rest = split
+        if (m := COMPOSE_RE.match(rest)) and not QUESTION_RE.search(rest):
+            return "compose_message", {"text": m.group("rest").strip(), "app": app}
+        if m := OPEN_CHAT_RE.search(rest):
+            name = clean_name(m.group("name"))
+            if name and len(name.split()) <= 5 and not QUESTION_RE.search(rest):
+                return "open_chat", {"name": name, "app": app}
+        # "vào Zalo tìm Lan": chỉ với app chat quen (với app khác như Steam, "tìm X" không phải tìm người)
+        key = CHAT_APP_ALIASES.get(app.lower(), APP_SOUNDS.get(app.lower(), app.lower()))
+        if key in KNOWN_CHAT_APPS and (m := re.match(r"^(?:tìm|kiếm|tìm kiếm)\s+(?:người\s+|bạn\s+)?(?P<name>.+)$", rest, re.I)):
+            name = clean_name(m.group("name"))
+            if name and len(name.split()) <= 5 and not QUESTION_RE.search(rest):
+                return "open_chat", {"name": name, "app": app}
     if (m := COMPOSE_RE.match(t)) and not QUESTION_RE.search(t):
         return "compose_message", {"text": m.group("rest").strip()}
     if m := SAVE_CONTACT_RE.match(t):
@@ -738,7 +883,7 @@ def find_contact_command(t: str) -> tuple[str, dict] | None:
         return "delete_contact", {"name": clean_name(m.group("name"))}
     if LIST_CONTACTS_RE.search(t):
         return "list_contacts", {}
-    if m := OPEN_CHAT_RE.search(t):
+    if (m := OPEN_CHAT_RE.search(t)) and not REMIND_LEAD_RE.match(t):  # "nhắc tôi ... nhắn tin cho X" là lời nhắc
         name = clean_name(m.group("name"))
         if name and len(name.split()) <= 5 and not QUESTION_RE.search(t):
             return "open_chat", {"name": name}
@@ -809,10 +954,43 @@ def find_system_command(t: str) -> tuple[str, dict] | None:
     return None
 
 
+_PART = r"(?:sáng|trưa|chiều|tối|đêm)"
+REPEAT_RE = re.compile(
+    rf"(?:^|\s+)(?:vào\s+)?(?:hàng ngày|hằng ngày|mỗi ngày|ngày nào cũng|các ngày|every\s*day|daily"
+    rf"|(?:hàng|hằng|mỗi)\s+(?P<part>{_PART})|(?P<part2>{_PART})\s+nào cũng)(?=\s|$|[,.])",
+    re.IGNORECASE,
+)
+_BARE_CLOCK_RE = re.compile(r"\d{1,2}\s*(?:h|giờ|:)\s*(?:\d{1,2}|rưỡi)?(?:\s*phút)?", re.IGNORECASE)
+
+
+def strip_repeat(t: str) -> str | None:
+    """Bỏ cụm "hàng ngày / mỗi tối / tối nào cũng" khỏi câu; None nếu câu không nói lặp lại.
+
+    "mỗi tối 10h mở YouTube" -> "10h tối mở YouTube": buổi trong cụm lặp lại được gắn vào giờ."""
+    m = REPEAT_RE.search(t)
+    if not m:
+        return None
+    part = m.group("part") or m.group("part2")
+    rest = re.sub(r"\s+", " ", (t[: m.start()] + " " + t[m.end():]).replace(" ,", ",")).strip(" ,.")
+    clock = _BARE_CLOCK_RE.search(rest)
+    if part and clock:
+        end = clock.start() + len(clock.group().rstrip())
+        if not re.match(rf"\s*{_PART}", rest[end:], re.IGNORECASE):
+            rest = rest[:end] + f" {part}" + rest[end:]
+    return rest
+
+
 def route_intent(text: str, allow_internet: bool) -> tuple[str, dict] | None:
     """Lệnh rõ ràng -> (tên công cụ, tham số). None = để LLM tự hiểu."""
     t = re.sub(r"\s+", " ", text.strip().rstrip(".!?"))
     t = ADDRESS_RE.sub("", t)  # bỏ lời gọi ở đầu câu: "Sidekick ơi, ..."
+    # "10h tối hàng ngày mở YouTube xem bomman": hẹn giờ như thường, đánh dấu lặp lại hằng ngày
+    if (once := strip_repeat(t)) is not None:
+        routed = _route(once, allow_internet)
+        if routed and (routed[0] == "schedule_action" or (routed[0] == "set_reminder" and routed[1].get("at_time"))):
+            return routed[0], {**routed[1], "repeat": "daily"}
+        if routed and (routed[0] in SCHEDULABLE or routed[0] == "set_reminder"):
+            return "repeat_needs_time", {"command": once}  # "hàng ngày mở YouTube": chưa biết mấy giờ, hỏi lại
     routed = _route(t, allow_internet)
     if routed is None and MISHEARD_OPEN_RE.match(t):
         # "Mà bài hát Thất Tình trên YouTube" -> thử lại như "Mở bài hát ..."; chỉ nhận nếu phần sau đúng là lệnh mở/phát
@@ -903,8 +1081,10 @@ LIST_SCHEDULE_RE = re.compile(
     re.IGNORECASE,
 )
 # Việc làm được khi tới giờ mà không cần hỏi lại người dùng (tắt máy đã có hẹn giờ riêng của Windows).
-SCHEDULABLE = {"open_target", "play_youtube", "search_site", "media", "volume", "screenshot", "lock_screen", "open_chat"}
-_ACT = (r"(?:mở|bật|tắt|tìm|phát|chơi|nghe|xem|vào|lên|chạy|khóa|chụp|tăng|giảm|dừng|qua|chuyển|"
+# Gửi tin hẹn giờ vẫn qua đủ bước kiểm tra + đếm ngược để hủy như gửi ngay (chat_send.py).
+SCHEDULABLE = {"open_target", "play_youtube", "search_site", "media", "volume", "screenshot", "lock_screen", "open_chat",
+               "compose_message"}
+_ACT = (r"(?:mở|bật|tắt|tìm|phát|chơi|nghe|xem|vào|lên|chạy|khóa|chụp|tăng|giảm|dừng|qua|chuyển|nhắn|gửi|soạn|"
         r"play|open|search)")
 _WHEN = r"(?:vào|lúc|đến|tới|khoảng)"
 _SCHEDULE = r"(?:lên lịch|đặt lịch|lập lịch|hẹn giờ|hẹn|đặt giờ)"
@@ -953,6 +1133,14 @@ def describe_action(name: str, args: dict, fallback: str) -> str:
     return fallback[:1].lower() + fallback[1:]
 
 
+def _time_in_message(command: str) -> bool:
+    """Lệnh nhắn tin có giờ đứng sau: giờ đó thuộc nội dung tin nhắn (trừ khi nội dung đã đóng ngoặc kép)."""
+    quotes = len(re.findall(r"[\"“”«»]", command))
+    if quotes >= 2 and quotes % 2 == 0:
+        return False
+    return bool(re.search(r"\s(?:là|rằng|nói là|bảo là|nội dung)\s|:", command, re.IGNORECASE))
+
+
 def find_schedule_command(t: str, allow_internet: bool) -> tuple[str, dict] | None:
     for pattern in SCHEDULE_RES:
         m = pattern.match(t)
@@ -962,6 +1150,8 @@ def find_schedule_command(t: str, allow_internet: bool) -> tuple[str, dict] | No
         routed = _route(command, allow_internet)
         if routed is None or routed[0] not in SCHEDULABLE:
             continue
+        if routed[0] == "compose_message" and m.start("time") > m.start("cmd") and _time_in_message(command):
+            continue  # "nhắn Minh Thư là mình về lúc 8 giờ": giờ nằm trong nội dung tin, không phải giờ hẹn gửi
         return "schedule_action", {"command": command, "at_time": due.strftime("%Y-%m-%d %H:%M")}
     return None
 
@@ -1017,8 +1207,14 @@ def _fn(name: str, description: str, properties: dict, required: list[str]) -> d
 
 
 class Toolbox:
-    def __init__(self, settings: Settings, reminders: Reminders, kb=None, on_contacts_changed=None, on_words_changed=None):
+    def __init__(self, settings: Settings, reminders: Reminders, kb=None, on_contacts_changed=None, on_words_changed=None,
+                 on_notice=None, hold_send=None):
         self.settings = settings
+        # on_notice(icon, dòng hiện trên giao diện, câu đọc to): báo kết quả việc chạy nền (vd gửi tin xong)
+        self.on_notice: Callable[[str, str, str], None] = on_notice or (lambda icon, text, speech: None)
+        # hold_send(): True khi chưa nên đếm ngược gửi tin (Sidekick đang nói, người dùng đang nói)
+        self.hold_send: Callable[[], bool] = hold_send or (lambda: False)
+        self._pending_send: threading.Event | None = None
         self.reminders = reminders
         self.kb = kb
         self.contacts = Contacts(settings.contacts_file)
@@ -1048,7 +1244,7 @@ class Toolbox:
     INTERNAL = {
         "open_target", "play_youtube", "search_site", "open_chat", "save_contact", "delete_contact", "list_contacts",
         "compose_message", "media", "volume", "screenshot", "lock_screen", "power", "cancel_power", "learn_word",
-        "schedule_action",
+        "schedule_action", "repeat_needs_time",
     }
 
     # --- điều khiển máy & nhạc/video
@@ -1115,53 +1311,185 @@ class Toolbox:
     # --- soạn tin nhắn hộ
     def _split_recipient(self, text: str) -> tuple[str, str]:
         """'Minh Thư là tối nay 8 giờ họp' -> ('Minh Thư', 'tối nay 8 giờ họp'). Không có dấu tách thì dò theo danh bạ."""
+        text = _PLATFORM_RE.sub("", text.strip())  # "trên messenger cho Minh Thư ..." -> "Minh Thư ..."
+        if m := QUOTED_MESSAGE_RE.search(text):
+            name = re.sub(r"(?:\s+(?:là|rằng|nói là|bảo là|với nội dung|nội dung)|\s*:)\s*$", "",
+                          text[: m.start()].strip(), flags=re.IGNORECASE)
+            if not name.strip():  # '"ngủ ngon" cho Minh Thư'
+                name = re.sub(r"^\s*(?:cho|tới|đến|với)\s+", "", text[m.end():], flags=re.IGNORECASE)
+            return clean_name(name), m.group("msg").strip()
         if m := MESSAGE_SEP_RE.match(text):
-            return clean_name(m.group("name")), m.group("msg").strip()
+            return clean_name(m.group("name")), self._clean_message(m.group("msg"))
         words = text.split()
+        best = None  # (độ giống, số từ của tên)
         for k in range(min(5, len(words)), 0, -1):
             candidate = " ".join(words[:k])
             found = self.contacts.find(candidate)
-            if found and difflib.SequenceMatcher(None, _fold(found[0]), _fold(candidate)).ratio() >= 0.8:
-                return candidate, " ".join(words[k:]).strip(" ,:.")
+            if not found:
+                continue
+            if _fold(found[0]) == _fold(candidate):  # khớp hẳn tên trong danh bạ: chắc chắn đây là tên
+                return candidate, self._clean_message(" ".join(words[k:]))
+            ratio = difflib.SequenceMatcher(None, _fold(found[0]), _fold(candidate)).ratio()
+            if ratio >= 0.8 and (best is None or ratio > best[0]):
+                best = (ratio, k)
+        if best:
+            k = best[1]
+            return " ".join(words[:k]), self._clean_message(" ".join(words[k:]))
         return clean_name(text), ""
 
-    def _t_compose_message(self, text: str) -> ToolResult:
+    @staticmethod
+    def _clean_message(msg: str) -> str:
+        """Bỏ phần thừa ở đầu nội dung: 'trên messenger là ngủ ngon' -> 'ngủ ngon'."""
+        msg = msg.strip(" ,.")
+        for _ in range(3):
+            msg = _MSG_LEAD_RE.sub("", _PLATFORM_RE.sub("", msg)).strip(" ,.")
+        return msg.strip("\"“”«»' ").strip()
+
+    def _t_compose_message(self, text: str, app: str = "") -> ToolResult:
         name, message = self._split_recipient(text)
         if all(w.lower() in FILLER_WORDS | {"nhé", "nha", "nhá", "đi", "với", "giùm", "dùm"} for w in message.split()):
             message = ""  # "nhắn tin cho Minh Thư nhé": không có nội dung, chỉ mở chat
         if not message:
-            return self._t_open_chat(name)
+            return self._t_open_chat(name, app)
         from . import system
 
         system.write_clipboard(message)
+        target = self._chat_target(name, app)
+        if isinstance(target, ToolResult):
+            hint = f"Mình đã copy sẵn tin nhắn. {target.reply}"
+            return ToolResult(hint, target.icon, target.summary, reply=hint, ok=False)
+        who, url, chat_app = target
+        where = f" trên {chat_app.label}" if chat_app else ""
+        self.cancel_send()  # tin trước còn đang chờ gửi thì bỏ, chỉ giữ tin mới nhất
+        if chat_app is None and not (self.settings.auto_paste_message and url.startswith("http")):
+            webbrowser.open(url) if url.startswith("http") else os.startfile(url)
+            return ToolResult(f"Đã mở chat với {who} và copy sẵn tin nhắn: {message}", "✉️",
+                              f"Soạn tin cho {who}: {message}",
+                              reply=f"Mình mở chat với {who} và copy sẵn tin nhắn rồi, bạn dán vào rồi gửi nhé.")
+        send = self.settings.auto_send_message
+        self._start_chat(who, message, send, url, chat_app)
+        wait = f"{self.settings.send_countdown_s:g} giây"
+        if send:
+            reply = f"Mình gửi \"{message}\" cho {who}{where} sau {wait} nhé. Nói hủy nếu bạn đổi ý."
+        else:
+            reply = f"Mình mở chat với {who}{where} và dán sẵn tin nhắn, bạn xem lại rồi bấm Enter để gửi nhé."
+        return ToolResult(f"Đang mở chat với {who}{where} để {'gửi' if send else 'dán sẵn'} tin nhắn: {message}", "✉️",
+                          f"{'Gửi' if send else 'Soạn'} tin cho {who}{where}: {message}", reply=reply, announce=True)
+
+    def _chat_target(self, name: str, app: str) -> tuple[str, str, ChatApp | None] | ToolResult:
+        """Mở chat bằng gì: (tên người, link danh bạ, app cần tìm người trong đó). Không được thì ToolResult báo lỗi.
+
+        Có link trong danh bạ (đúng app, nếu bạn có nói app) -> mở thẳng link. Có nói app mà chưa có link -> mở app đó
+        rồi tìm tên người trong app. Không nói app và chưa có link -> hỏi lại nhắn qua app nào (không tự chọn Messenger).
+        """
         found = self.contacts.find(name)
-        if found is None:
-            result = self._t_open_chat(name)
-            hint = f"Mình đã copy sẵn tin nhắn. {result.reply}"
-            return ToolResult(hint, "💬", result.summary, reply=hint, ok=False)
-        contact, url = found
-        webbrowser.open(url) if url.startswith("http") else os.startfile(url)
-        if self.settings.auto_paste_message:
-            # đợi trang chat mở xong rồi dán (Ctrl+V) vào ô soạn tin; KHÔNG tự gửi, người dùng tự bấm Enter
-            threading.Timer(self.settings.paste_delay_s, system.paste).start()
-        return ToolResult(f"Đã mở chat với {contact} và dán sẵn tin nhắn: {message}", "✉️",
-                          f"Soạn tin cho {contact}: {message}",
-                          reply=f"Mình mở chat với {contact} và dán sẵn tin nhắn rồi, bạn xem lại rồi bấm Enter để gửi nhé.")
+        if not app:
+            if found is not None:
+                return found[0], found[1], None
+            hint = (f"Mình chưa có {name} trong danh bạ. Bạn muốn nhắn qua app nào? "
+                    f"Ví dụ: nhắn {name} trên Zalo là ..., hoặc nhắn {name} trên Messenger là ...")
+            return ToolResult(hint, "💬", f"Chưa biết nhắn {name} qua app nào", reply=hint, ok=False)
+        chat_app = resolve_chat_app(app)
+        if chat_app is None:
+            hint = f"Mình không tìm thấy app {app} trên máy."
+            return ToolResult(hint, "⚠️", f"Không thấy app {app}", reply=hint, ok=False)
+        if found is not None and any(h in found[1].lower() for h in chat_app.hosts):
+            return found[0], found[1], None  # link danh bạ đúng app này: mở thẳng
+        return (found[0] if found else name), "", chat_app
+
+    def _start_chat(self, who: str, message: str, send: bool, url: str, chat_app: ChatApp | None) -> None:
+        """Mở link / app rồi chạy phần tìm người, dán, gửi ở luồng nền."""
+        if chat_app is not None:
+            webbrowser.open(chat_app.dest) if chat_app.kind == "site" else os.startfile(chat_app.dest)
+        elif url.startswith("http"):
+            webbrowser.open(url)
+        else:
+            os.startfile(url)
+        cancel = threading.Event()
+        self._pending_send = cancel
+        threading.Thread(target=self._deliver, args=(who, message, send, cancel, chat_app), daemon=True).start()
+
+    @property
+    def send_pending(self) -> bool:
+        return self._pending_send is not None and not self._pending_send.is_set()
+
+    def cancel_send(self) -> bool:
+        """Hủy tin nhắn đang chờ gửi. Trả True nếu có tin bị hủy."""
+        pending, self._pending_send = self._pending_send, None
+        if pending is None or pending.is_set():
+            return False
+        pending.set()
+        return True
+
+    def _deliver(self, contact: str, message: str, send: bool, cancel: threading.Event,
+                 chat_app: ChatApp | None = None) -> None:
+        """Luồng nền: (tìm người trong app,) chờ khung chat, dán, kiểm tra rồi gửi. Báo kết quả qua on_notice."""
+        from . import system
+
+        where = f" trên {chat_app.label}" if chat_app else ""
+        try:
+            from . import chat_send
+
+            common = dict(send=send, countdown_s=self.settings.send_countdown_s,
+                          timeout_s=self.settings.chat_load_timeout_s, cancelled=cancel.is_set, hold=self.hold_send,
+                          paste=system.paste, press_enter=system.press_enter)
+            if chat_app is None:
+                outcome = chat_send.deliver(message, **common)
+            else:
+                outcome = chat_send.deliver_in_app(
+                    contact, message, title_re=chat_app.title_re, set_clipboard=system.write_clipboard,
+                    hotkey=lambda key: system.hotkey(system.VK_CONTROL, ord(key.upper())), **common)
+        except ImportError:  # không có UI Automation (không phải Windows): dán sau vài giây như cũ
+            time.sleep(4)
+            if message and not cancel.is_set():
+                system.paste()
+            outcome = None
+        except Exception as e:
+            outcome = None
+            self.on_notice("⚠️", f"Không mở được chat với {contact}{where}: {e}",
+                           "Mình gặp lỗi khi mở chat" + (", tin nhắn vẫn được copy sẵn, bạn dán rồi gửi nhé." if message else "."))
+        finally:
+            if self._pending_send is cancel:
+                self._pending_send = None
+        if outcome is None:
+            return
+        if outcome.status == "opened":
+            self.on_notice("💬", f"Đã mở chat với {outcome.detail or contact}{where}", "")
+        elif outcome.status == "sent":
+            self.on_notice("✅", f"Đã gửi cho {contact}{where}: {message}", "Gửi rồi nhé.")
+        elif outcome.status == "cancelled":
+            self.on_notice("🚫", f"Đã hủy, không gửi tin cho {contact}", "")
+        elif outcome.status == "pasted":
+            why = f" ({outcome.detail})" if outcome.detail else ""
+            if send:
+                self.on_notice("✋", f"Đã dán sẵn nhưng chưa gửi{why}", f"Mình chưa gửi vì {outcome.detail}. "
+                               "Tin nhắn đã dán sẵn trong ô chat, bạn xem lại rồi tự bấm Enter nhé.")
+            else:
+                self.on_notice("✉️", f"Đã dán sẵn tin cho {contact}{why}", "")
+        elif message:
+            self.on_notice("✋", f"Chưa gửi được cho {contact}{where} ({outcome.detail})",
+                           f"Mình chưa gửi được vì {outcome.detail}. Tin nhắn đã copy sẵn, "
+                           "bạn bấm vào ô chat, dán Ctrl V rồi gửi nhé.")
+        else:
+            self.on_notice("✋", f"Chưa mở được chat với {contact}{where} ({outcome.detail})",
+                           f"Mình chưa mở được chat với {contact} vì {outcome.detail}.")
 
     # --- danh bạ chat
-    def _t_open_chat(self, name: str) -> ToolResult:
-        found = self.contacts.find(name)
-        if found is None:
-            webbrowser.open("https://www.facebook.com/messages/")
-            hint = (f"Mình chưa có link chat với {name}. Mình mở Messenger rồi đó: bạn vào cuộc trò chuyện, "
-                    f"copy link trên thanh địa chỉ rồi nói 'lưu liên hệ {name}', lần sau mình mở thẳng được.")
-            return ToolResult(hint, "💬", f"Chưa có {name} trong danh bạ, đã mở Messenger", reply=hint, ok=False)
-        contact, url = found
+    def _t_open_chat(self, name: str, app: str = "") -> ToolResult:
+        target = self._chat_target(name, app)
+        if isinstance(target, ToolResult):
+            return target
+        who, url, chat_app = target
+        if chat_app is not None:  # tìm người ngay trong app
+            self.cancel_send()
+            self._start_chat(who, "", False, "", chat_app)
+            return ToolResult(f"Đang mở {chat_app.label} để tìm {who}.", "💬", f"Mở {chat_app.label}, tìm {who}",
+                              reply=f"Mình mở {chat_app.label} và tìm {who} nhé.")
         if url.startswith("http"):
             webbrowser.open(url)
         else:
             os.startfile(url)
-        return ToolResult(f"Đã mở chat với {contact}.", "💬", f"Mở chat với {contact}", reply=f"Đã mở chat với {contact}.")
+        return ToolResult(f"Đã mở chat với {who}.", "💬", f"Mở chat với {who}", reply=f"Đã mở chat với {who}.")
 
     def _t_save_contact(self, name: str, url: str = "") -> ToolResult:
         url = url or read_clipboard()
@@ -1236,8 +1564,14 @@ class Toolbox:
                               reply=f"Xin lỗi, mình không làm được: {e}", ok=False)
 
     # --- nhắc việc
-    def _t_set_reminder(self, message: str, in_minutes: float | None = None, at_time: str | None = None) -> ToolResult:
+    def _t_set_reminder(self, message: str, in_minutes: float | None = None, at_time: str | None = None,
+                        repeat: str | None = None) -> ToolResult:
         due = parse_due(in_minutes, at_time)
+        if repeat and in_minutes is None:
+            self.reminders.add(message, due, repeat=repeat)
+            spoken = fmt_spoken(due, with_day=False)
+            return ToolResult(f"Đã đặt nhắc {due:%H:%M} hằng ngày: {message}", "⏰", f"Hằng ngày {due:%H:%M}: nhắc {message}",
+                              reply=f"Được, {spoken} hằng ngày mình sẽ nhắc bạn: {message}.")
         self.reminders.add(message, due)
         when = fmt_due(due)
         spoken = fmt_spoken(due)
@@ -1247,17 +1581,41 @@ class Toolbox:
             reply = f"Được, {spoken} mình sẽ nhắc bạn: {message}."
         return ToolResult(f"Đã đặt nhắc lúc {when} ({spoken}): {message}", "⏰", f"Sẽ nhắc lúc {when}: {message}", reply)
 
-    def _t_schedule_action(self, command: str, at_time: str) -> ToolResult:
+    def _t_schedule_action(self, command: str, at_time: str, repeat: str | None = None) -> ToolResult:
         routed = route_intent(command, self.settings.allow_internet)
         if routed is None or routed[0] not in SCHEDULABLE:
             return ToolResult(f"Không hẹn giờ được lệnh '{command}'.", "⚠️", "Không hẹn giờ được lệnh này",
                               reply="Việc này mình chưa hẹn giờ làm tự động được.", ok=False)
         due = parse_due(None, at_time)
-        what = describe_action(*routed, command)
-        self.reminders.add(what[:1].upper() + what[1:], due, action=command)
+        if routed[0] == "compose_message":
+            name, message = self._split_recipient(routed[1]["text"])
+            found = self.contacts.find(name)
+            app = routed[1].get("app", "")
+            chat_app = resolve_chat_app(app) if app else None
+            if app and chat_app is None:
+                return ToolResult(f"Không thấy app {app}.", "⚠️", f"Không thấy app {app}",
+                                  reply=f"Mình không tìm thấy app {app} trên máy.", ok=False)
+            if message and found is None and chat_app is None:  # tới giờ mới biết không gửi được thì muộn rồi: báo ngay bây giờ
+                return ToolResult(f"Chưa có {name} trong danh bạ.", "⚠️", f"Chưa có {name} trong danh bạ",
+                                  reply=f"Mình chưa có link chat với {name} nên không hẹn gửi được. "
+                                        f"Bạn mở chat với {name}, copy link rồi nói 'lưu liên hệ {name}' nhé.", ok=False)
+            who = found[0] if found else name
+            where = f" trên {chat_app.label}" if chat_app else ""
+            what = f"gửi \"{message}\" cho {who}{where}" if message else f"mở chat với {who}{where}"
+        else:
+            what = describe_action(*routed, command)
+        self.reminders.add(what[:1].upper() + what[1:], due, action=command, repeat=repeat)
+        if repeat:
+            return ToolResult(f"Đã hẹn {due:%H:%M} hằng ngày sẽ {what}.", "🔁", f"Hằng ngày {due:%H:%M}: {what}",
+                              reply=f"Được, {fmt_spoken(due, with_day=False)} hằng ngày mình sẽ {what}. "
+                                    "Muốn bỏ thì mở bảng lịch hẹn và bấm thùng rác.")
         spoken = fmt_spoken(due)
         return ToolResult(f"Đã hẹn lúc {fmt_due(due)} sẽ {what}.", "🗓️", f"Hẹn {fmt_due(due)}: {what}",
                           reply=f"Được, {spoken} mình sẽ {what}.")
+
+    def _t_repeat_needs_time(self, command: str) -> ToolResult:
+        hint = f"Bạn muốn mình {command[:1].lower() + command[1:]} vào mấy giờ hằng ngày? Ví dụ: 10h tối hàng ngày {command}."
+        return ToolResult("Thiếu giờ cho việc hằng ngày.", "🔁", "Việc hằng ngày cần có giờ", reply=hint, ok=False)
 
     def run_scheduled(self, item: dict) -> ToolResult:
         """Tới giờ của một lệnh đã hẹn: chạy lệnh đó."""
@@ -1286,9 +1644,14 @@ class Toolbox:
         if not items:
             return ToolResult("Không có lời nhắc nào đang chờ.", "🗓️", "Lịch hẹn đang trống",
                               reply="Lịch của bạn đang trống, chưa có việc nào được hẹn.")
-        lines = [f"{fmt_due(datetime.fromisoformat(r['due']))}: {r['message']}" for r in items]
-        spoken = "; ".join(f"{fmt_spoken(datetime.fromisoformat(r['due']))} {r['message'][:1].lower() + r['message'][1:]}"
-                           for r in items[:5])
+        def when(r: dict, spoken: bool) -> str:
+            due = datetime.fromisoformat(r["due"])
+            if r.get("repeat"):
+                return (fmt_spoken(due, with_day=False) if spoken else f"{due:%H:%M}") + " hằng ngày"
+            return fmt_spoken(due) if spoken else fmt_due(due)
+
+        lines = [f"{when(r, False)}: {r['message']}" for r in items]
+        spoken = "; ".join(f"{when(r, True)} {r['message'][:1].lower() + r['message'][1:]}" for r in items[:5])
         more = f", và {len(items) - 5} việc nữa" if len(items) > 5 else ""
         return ToolResult("Các lời nhắc đang chờ: " + "; ".join(lines), "🗓️", f"{len(items)} việc trong lịch hẹn",
                           reply=f"Bạn có {len(items)} việc trong lịch: {spoken}{more}. Bấm nút lịch ở trên để xem hoặc xóa.")

@@ -604,11 +604,12 @@ function renderSchedule(list) {
     const row = document.createElement("div"); row.className = "sched";
     const when = document.createElement("div"); when.className = "when";
     const t = document.createElement("b"); t.textContent = due.toLocaleTimeString("vi-VN", { hour: "2-digit", minute: "2-digit" });
-    const d = document.createElement("span"); d.textContent = dayLabel(due);
+    const d = document.createElement("span"); d.textContent = it.repeat ? "hằng ngày" : dayLabel(due);
     when.append(t, d);
     const info = document.createElement("div"); info.className = "info";
-    const b = document.createElement("b"); b.textContent = (it.action ? "▶ " : "⏰ ") + it.message;
-    const sp = document.createElement("span"); sp.textContent = (it.action ? "Tự làm" : "Nhắc") + " · " + timeLeft(due);
+    const b = document.createElement("b"); b.textContent = (it.repeat ? "🔁 " : it.action ? "▶ " : "⏰ ") + it.message;
+    const sp = document.createElement("span");
+    sp.textContent = (it.action ? "Tự làm" : "Nhắc") + (it.repeat ? " hằng ngày · lần tới " : " · ") + timeLeft(due);
     info.append(b, sp);
     const del = document.createElement("button"); del.className = "del"; del.textContent = "🗑"; del.title = "Hủy việc này";
     del.onclick = () => api.schedule_delete(it.id).then(renderSchedule);

@@ -160,7 +160,8 @@ class Api:
         """Việc đã lên lịch và lời nhắc đang chờ, sớm nhất trước."""
         if not self._core or not self._core.reminders:
             return []
-        return [{"id": r["id"], "message": r["message"], "due": r["due"], "action": bool(r.get("action"))}
+        return [{"id": r["id"], "message": r["message"], "due": r["due"], "action": bool(r.get("action")),
+                 "repeat": r.get("repeat", "")}
                 for r in self._core.reminders.pending()]
 
     def schedule_delete(self, item_id):
