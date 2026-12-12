@@ -550,6 +550,146 @@ def test_schedule_with_len_youtube_and_play_first_video():
     assert route_intent("lên youtube tìm bomman", True) == ("search_site", {"site": "youtube", "query": "bomman"})
 
 
+def test_youtube_pick_understands_many_phrasings():
+    from sidekick.tools import route_intent
+
+    def yt(query, pick="first", n=None):
+        args = {"query": query} if pick == "first" else {"query": query, "pick": pick}
+        return ("play_youtube", {**args, "n": n} if n else args)
+
+    cases = {
+        # video mới nhất của kênh: nói kiểu nào cũng ra kênh "bomman", không tìm cả câu
+        'lên youtube tìm "bomman" rồi mở video mới nhất': yt("bomman", "latest"),
+        "tìm bomman trên YouTube rồi xem video mới nhất nhé": yt("bomman", "latest"),
+        "mở video mới nhất của bomman trên YouTube": yt("bomman", "latest"),
+        "xem clip mới nhất kênh bomman": yt("bomman", "latest"),
+        "tìm bomman rồi mở video mới nhất": yt("bomman", "latest"),
+        "video mới nhất của bomman": yt("bomman", "latest"),
+        "bomman có video mới không": yt("bomman", "latest"),
+        "lên youtube xem bomman vừa up gì": yt("bomman", "latest"),
+        "bật video bomman mới đăng": yt("bomman", "latest"),
+        "mở bài mới của đen vâu": yt("đen vâu", "latest"),
+        "cho tôi xem video mới nhất của sơn tùng mtp đi": yt("sơn tùng mtp", "latest"),
+        # nhiều lượt xem nhất, thứ N, live, kênh, video đầu tiên
+        "mở video nhiều view nhất của sơn tùng": yt("sơn tùng", "popular"),
+        "tìm sơn tùng trên youtube rồi bật bài nổi tiếng nhất": yt("sơn tùng", "popular"),
+        "tìm nấu phở trên youtube rồi mở video thứ ba": yt("nấu phở", "nth", 3),
+        "mở video thứ 2 khi tìm nấu phở trên youtube": yt("nấu phở", "nth", 2),
+        "bomman đang live, mở xem": yt("bomman", "live"),
+        "xem bomman có đang live không": yt("bomman", "live"),
+        "mở livestream của bomman": yt("bomman", "live"),
+        "vào kênh bomman": yt("bomman", "channel"),
+        "mở kênh youtube của sơn tùng": yt("sơn tùng", "channel"),
+        "mở video đầu tiên về mèo trên youtube": yt("mèo"),
+        "lên youtube tìm bomman và xem video đầu tiên": yt("bomman"),
+        "tìm bomman trên YouTube và mở 1 video": yt("bomman"),
+        "nghe bài nơi này có anh trên youtube": yt("nơi này có anh"),  # "này" là tên bài, không bị bỏ
+        # tên kênh trùng với chữ chỉ cách chọn ("trực tiếp") hoặc viết liền / không dấu vẫn giữ nguyên
+        "video mới nhất của trực tiếp game": yt("trực tiếp game", "latest"),
+        "lên youtube tìm tructiepgame rồi mở video mới nhất": yt("tructiepgame", "latest"),
+        "trực tiếp game đang live, mở xem": yt("trực tiếp game", "live"),
+        "vào kênh trực tiếp game": yt("trực tiếp game", "channel"),
+        "văn tùng có video mới không": yt("văn tùng", "latest"),
+        'lên youtube tìm "đang live" rồi mở video mới nhất': yt("đang live", "latest"),  # ngoặc kép: giữ nguyên
+        # thứ tự từ, từ đệm, câu hỏi, mốc thời gian
+        "video mới nhất bomman": yt("bomman", "latest"),
+        "bomman video mới nhất": yt("bomman", "latest"),
+        "mới nhất của bomman": yt("bomman", "latest"),
+        "mở cho anh cái video mới nhất của bomman với": yt("bomman", "latest"),
+        "bomman ra video mới chưa": yt("bomman", "latest"),
+        "bomman hôm nay có video gì mới": yt("bomman", "latest"),
+        "xem video hôm qua của bomman": yt("bomman", "latest"),
+        "mở tập mới nhất của bomman": yt("bomman", "latest"),
+        "top video của sơn tùng": yt("sơn tùng", "popular"),
+        "mở cái thứ 2 khi tìm nấu phở trên youtube": yt("nấu phở", "nth", 2),
+        "mở video thứ nhất của bomman": yt("bomman"),
+        # kênh
+        "vào youtube kênh bomman": yt("bomman", "channel"),
+        "xem video của kênh bomman": yt("bomman", "channel"),
+        # tên kênh có chữ trùng từ chỉ lệnh: giữ cả tên sau "của"/"kênh" để thử khớp kênh trước
+        "mở video mới nhất của kênh 14": ("play_youtube", {"query": "14", "pick": "latest", "alt": "kênh 14"}),
+        "mở kênh 14": ("play_youtube", {"query": "14", "pick": "channel", "alt": "kênh 14"}),
+        "video mới nhất của nhạc trẻ": ("play_youtube", {"query": "trẻ", "pick": "latest", "alt": "nhạc trẻ"}),
+        "mở video mới nhất của kênh của bomman": yt("bomman", "latest"),
+        # nói tiếng Anh
+        "open the latest video of bomman": yt("bomman", "latest"),
+        "play bomman latest video on youtube": yt("bomman", "latest"),
+        "show me bomman's latest video": yt("bomman", "latest"),
+        "watch bomman live": yt("bomman", "live"),
+        "open bomman channel": yt("bomman", "channel"),
+        "play the second video of nấu phở on youtube": yt("nấu phở", "nth", 2),
+        # không phải chọn video: giữ như cũ
+        "lên youtube tìm bomman": ("search_site", {"site": "youtube", "query": "bomman"}),
+        "mở youtube rồi tìm bomman": ("search_site", {"site": "youtube", "query": "bomman"}),
+        "tìm tai nghe trên shopee rồi mở cái mới nhất": ("search_site", {"site": "shopee", "query": "tai nghe"}),
+        "mở youtube": ("open_target", {"target": "youtube"}),
+    }
+    for text, expected in cases.items():
+        assert route_intent(text, True) == expected, text
+    assert route_intent("mở video mới nhất", True) is None  # không nói của ai: để LLM hỏi lại, không tìm "mới nhất"
+    assert route_intent("có ai đang live không", True) is None  # không nói kênh nào
+    for text in ["tin tức mới nhất", "giá vàng mới nhất của sjc", "mở thư mục video mới nhất"]:
+        assert route_intent(text, True)[0] != "play_youtube", text
+    assert route_intent("tăng âm lượng lên 80%", True) == ("volume", {"mode": "set", "percent": 80})  # "lên 80%" = đặt về 80
+    assert route_intent("tăng âm lượng 10%", True) == ("volume", {"mode": "change", "percent": 10})
+    assert route_intent("xem tin tức mới nhất", True)[0] != "play_youtube"
+
+    name, args = route_intent('1 phút nữa lên youtube tìm "bomman" rồi mở video mới nhất', True)
+    assert name == "schedule_action" and route_intent(args["command"], True) == yt("bomman", "latest")
+    name, args = route_intent("10h tối hàng ngày mở video mới nhất của bomman", True)
+    assert name == "schedule_action" and args["repeat"] == "daily"
+
+
+def test_sequence_of_commands():
+    from sidekick.tools import route_intent
+
+    name, args = route_intent("mở zalo rồi tăng âm lượng 50%", True)
+    assert name == "sequence" and [s[0] for s in args["steps"]] == ["open_target", "volume"]
+    name, args = route_intent("chụp màn hình xong khóa máy", True)
+    assert name == "sequence" and [s[0] for s in args["steps"]] == ["screenshot", "lock_screen"]
+    name, args = route_intent("mở video mới nhất của bomman rồi tăng âm lượng 30%", True)
+    assert name == "sequence" and args["steps"][0][:2] == ["play_youtube", {"query": "bomman", "pick": "latest"}]
+    # nội dung tin nhắn không bị tách thành nhiều lệnh
+    assert route_intent("nhắn Minh Thư là ăn xong rồi mở cửa nhé", True)[0] == "compose_message"
+    # hẹn giờ cả chuỗi: tới giờ chạy lần lượt
+    name, args = route_intent("8h sáng mai mở zalo rồi tăng âm lượng", True)
+    assert name == "schedule_action" and route_intent(args["command"], True)[0] == "sequence"
+
+
+def test_play_youtube_tool(tmp_path, monkeypatch):
+    from sidekick import tools
+    from sidekick.config import Settings
+    from sidekick.tools import Reminders, Toolbox, YouTubePick
+
+    settings = Settings(reminders_file=tmp_path / "r.json", contacts_file=tmp_path / "c.tsv",
+                        learned_words_file=tmp_path / "l.tsv", allow_internet=True)
+    box = Toolbox(settings, Reminders(settings.reminders_file, on_due=lambda *a: None))
+    r = box.run("schedule_action", {"command": "lên youtube tìm bomman rồi mở video mới nhất", "at_time": "2099-01-01 23:45"})
+    assert "video mới nhất của bomman" in r.reply
+    opened, asked = [], []
+    monkeypatch.setattr(tools.webbrowser, "open", opened.append)
+
+    def fake_pick(query, pick, n, shorts=False, alt=""):
+        asked.append((query, pick, n))
+        return YouTubePick("https://www.youtube.com/watch?v=abcdefghijk", "Tập mới", "Bomman",
+                           "không live" if pick == "live" else "")
+
+    monkeypatch.setattr(tools, "youtube_pick", fake_pick)
+    r = box.run("play_youtube", {"query": "bomman", "pick": "latest"})
+    assert r.ok and opened == ["https://www.youtube.com/watch?v=abcdefghijk"] and "mới nhất của Bomman" in r.reply
+    assert "không live" in box.run("play_youtube", {"query": "bomman", "pick": "live"}).reply
+    box.run("youtube", {"query": "nấu phở", "pick": "nth", "n": 3})  # công cụ cho LLM
+    assert asked[-1] == ("nấu phở", "nth", 3)
+    monkeypatch.setattr(tools, "youtube_pick", lambda *a: None)  # mất mạng: mở trang kết quả có bộ lọc
+    box.run("play_youtube", {"query": "bomman", "pick": "latest"})
+    assert opened[-1].endswith("search_query=bomman&sp=CAI%253D")
+    steps = [["screenshot", {}, "chụp màn hình"], ["play_youtube", {"query": "bomman"}, "mở bomman"]]
+    monkeypatch.setattr(tools.time, "sleep", lambda s: None)
+    monkeypatch.setattr(box, "_t_screenshot", lambda: tools.ToolResult("ok", "📸", "Đã chụp", reply="Chụp rồi."))
+    r = box.run("sequence", {"steps": steps})
+    assert "Đã chụp" in r.summary and "bomman" in r.summary.lower()
+
+
 def test_schedule_bare_time_and_durations():
     from sidekick.tools import parse_when, route_intent
 
@@ -593,18 +733,18 @@ def test_document_focus_routing_and_reset(tmp_path):
         focus_document = "tài liệu/ke-hoach.docx"
         calls = []
 
-        def search(self, query, focus=False, source=None):
-            self.calls.append((query, focus, source))
-            return [{"id": "x#0", "title": "Kế hoạch", "source": source or "tài liệu/khac.pdf", "text": "Trưởng dự án là chị Minh Anh."}]
+        def search(self, query, focus=False, source=None, prefer=None):
+            self.calls.append((query, focus, prefer))
+            return [{"id": "x#0", "title": "Kế hoạch", "source": prefer or "tài liệu/khac.pdf", "text": "Trưởng dự án là chị Minh Anh."}]
 
-        def document_chunks(self, source, limit=2):
+        def document_chunks(self, source, limit=4):
             return [{"id": "x#0", "title": "Kế hoạch", "source": source, "text": "Lumen là ứng dụng đặt lịch."}]
 
     kb = FakeKB()
     agent = Sidekick(Settings(reminders_file=tmp_path / "r.json"), kb, None)
-    # vừa gửi file: câu hỏi không nhắc "tài liệu" vẫn tra trong đúng file đó, ngưỡng nới rộng
+    # vừa gửi file: câu hỏi không nhắc "tài liệu" vẫn ưu tiên tra trong đúng file đó (vẫn tìm cả file khác)
     msg = agent._build_user_message("ai là trưởng dự án", "ai là trưởng dự án")
-    assert kb.calls[-1] == ("ai là trưởng dự án", True, "tài liệu/ke-hoach.docx") and "Minh Anh" in msg
+    assert kb.calls[-1] == ("ai là trưởng dự án", False, "tài liệu/ke-hoach.docx") and "Minh Anh" in msg
     assert "Lumen" in agent._build_user_message("tài liệu này nói về gì", "tài liệu này nói về gì")
     # "làm mới": thôi bám tài liệu; hỏi có nhắc tài liệu thì vẫn tra (focus), hỏi thường thì ngưỡng chặt
     agent.reset()

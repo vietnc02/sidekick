@@ -8,12 +8,12 @@ from collections.abc import Iterator
 import ollama
 
 from .config import Settings
-from .rag import KnowledgeBase
+from .rag import KnowledgeBase, keyword_overlap
 from .tools import Toolbox, ToolResult, now_text, route_intent
 
 SYSTEM_PROMPT = """Bạn là Sidekick, AI agent trợ lý cá nhân của người dùng, chạy ngay trên máy tính của họ.
 Nhiệm vụ của bạn là hỗ trợ người dùng trong mọi việc hằng ngày: làm việc giúp họ (mở ứng dụng, trang web, đặt nhắc việc, hẹn giờ, ghi chú, tra cứu), trả lời câu hỏi, giải thích, khuyên nhủ, lên kế hoạch, lên ý tưởng, viết, dịch, tóm tắt và trò chuyện.
-Người dùng nói chuyện với bạn qua micro hoặc ô chat, và có thể điều khiển bằng cử chỉ tay trước webcam: xòe bàn tay để tạm dừng, giơ ngón cái để tiếp tục, nắm tay để dừng hẳn, giữ ngón cái và ngón út 2 giây để tắt app.
+Người dùng nói chuyện với bạn qua micro hoặc ô chat, và có thể điều khiển bằng cử chỉ tay trước webcam: chụm ngón cái với ngón trỏ rồi kéo ra xa để tăng âm lượng, chụm lại để giảm âm lượng, xòe cả bàn tay giữ 2 giây để tắt app.
 Nếu được hỏi về bản thân, hãy tự giới thiệu ngắn gọn những điều trên.
 Quy tắc:
 - Luôn trả lời HOÀN TOÀN bằng tiếng Việt tự nhiên, thân thiện như một người trợ lý, giữ nguyên tên riêng và từ tiếng Anh thông dụng. Tuyệt đối không viết tiếng Trung hay chữ Hán.
@@ -38,10 +38,10 @@ INTERNET_ON = (
 )
 INTERNET_OFF = ("", "- Bạn không truy cập được Internet: với tin tức, thời tiết, giá cả hay sự kiện mới, nói rõ là bạn không có thông tin cập nhật.")
 MAX_TOOL_ROUNDS = 3
-DIRECT_TOOLS = {"open_target", "play_youtube", "search_site", "set_reminder", "save_note",
+DIRECT_TOOLS = {"open_target", "play_youtube", "youtube", "search_site", "set_reminder", "save_note",
                 "open_chat", "save_contact", "delete_contact", "list_contacts", "compose_message",
                 "media", "volume", "screenshot", "lock_screen", "power", "cancel_power", "learn_word",
-                "schedule_action", "list_reminders"}
+                "schedule_action", "list_reminders", "sequence"}
 
 # Câu xã giao: không cần tra kho kiến thức (tra sẽ ra tài liệu lạc đề, ví dụ "Hello" ~ "HTTP").
 SMALL_TALK = re.compile(
@@ -69,6 +69,11 @@ TIME_WORDS = re.compile(
     r"bao lâu|khi nào|lúc|nữa|sinh nhật|tết|deadline)(?!\w)",
     re.IGNORECASE,
 )
+# Hỏi giờ/ngày hiện tại: không tra tài liệu ("6 giờ sáng" trong thực đơn không phải câu trả lời cho "mấy giờ rồi")
+NOW_QUESTION_RE = re.compile(
+    r"(?<!\w)(mấy giờ rồi|bây giờ là mấy giờ|giờ là mấy giờ|hôm nay (là )?(thứ|ngày) (mấy|bao nhiêu)|"
+    r"hôm nay là ngày gì|nay thứ mấy|ngày mấy rồi|what time is it)(?!\w)", re.IGNORECASE)
+REMIND_WORDS = re.compile(r"(?<!\w)(nhắc|hẹn|đặt lịch|lên lịch|báo thức|hẹn giờ)(?!\w)", re.IGNORECASE)
 VIETNAMESE_ONLY = "Chỉ viết tiếng Việt, không dùng chữ Hán. Viết tiếp câu trả lời bằng tiếng Việt."
 
 # Cắt câu tại dấu kết câu theo sau là khoảng trắng (không cắt "Node.js", "v1.2").
@@ -94,6 +99,7 @@ class Sidekick:
         self.toolbox = toolbox
         self.history: list[dict] = []
         self.last_sources: list[str] = []
+        self.last_hits: list[dict] = []
         self.last_topic: str | None = None  # câu hỏi gốc gần nhất, dùng cho cử chỉ hỏi tiếp
         self.last_answer: str = ""
         self.system_prompt = SYSTEM_PROMPT
@@ -129,20 +135,24 @@ class Sidekick:
         m = SMALL_TALK.match(query)
         small_talk = m is not None and len(query[m.end() :].split()) <= 2
         hits: list[dict] = []
-        if self.kb and not small_talk:
+        if self.kb and not small_talk and not NOW_QUESTION_RE.search(query):
             focus_doc = self.kb.focus_document
             if self.kb.last_document and THIS_DOCUMENT_RE.search(retrieval_query):
                 # "tài liệu này là gì", "file vừa gửi nói về cái gì": phần đầu của tài liệu vừa đưa vào
                 hits = self.kb.document_chunks(focus_doc or self.kb.last_document)
-            elif focus_doc:  # vừa gửi file: hỏi gì cũng tra trong file đó trước
-                hits = self.kb.search(retrieval_query, focus=True, source=focus_doc) or self.kb.search(retrieval_query)
+            elif focus_doc:  # vừa gửi file: ưu tiên file đó, nhưng hỏi về tài liệu khác vẫn tìm ra
+                hits = self.kb.search(retrieval_query, prefer=focus_doc)
             else:
                 hits = self.kb.search(retrieval_query, focus=bool(DOCUMENT_QUESTION_RE.search(retrieval_query)))
+        self.last_hits = hits
         self.last_sources = [f"{h['title']} ({h['source']})" for h in hits]
         # Thời điểm hiện tại để đặt lời nhắc đúng giờ (để ở tin nhắn người dùng, không phải system prompt,
         # nhờ vậy phần system prompt + công cụ được Ollama cache lại giữa các câu hỏi).
         # Chỉ kèm khi câu hỏi dính tới thời gian: kèm mọi lúc thì model hay đọc luôn ngày giờ ra đầu câu trả lời.
-        needs_time = self.toolbox is not None and not small_talk and TIME_WORDS.search(question)
+        # Đang trả lời từ tài liệu thì không kèm giờ hiện tại (model dễ lẫn "hôm nay thứ Ba" vào ngày trong tài liệu),
+        # trừ khi người dùng muốn đặt nhắc/hẹn.
+        needs_time = (self.toolbox is not None and not small_talk and TIME_WORDS.search(question)
+                      and (not hits or REMIND_WORDS.search(question)))
         note = f"\n\n(Ghi chú: bây giờ là {now_text()}. Không nhắc lại ghi chú này trừ khi cần.)" if needs_time else ""
         if not hits:
             return question + note
@@ -151,6 +161,10 @@ class Sidekick:
                 "tài liệu không nói tới thì nói rõ là tài liệu không đề cập, không được đoán. "
                 "Nếu câu hỏi không liên quan thì bỏ qua tài liệu và không nhắc tới nó.)")
         return f"TÀI LIỆU THAM KHẢO:\n{context}\n\n{rule}\n\nCÂU HỎI: {question}{note}"
+
+    def _document_answers(self, question: str) -> bool:
+        """Đoạn tài liệu vừa tìm được chứa gần đủ từ khóa của câu hỏi (không chỉ trùng một chữ như "giá")."""
+        return any(keyword_overlap(question, f"{h['title']} {h['text']}") >= 0.67 for h in self.last_hits)
 
     def ask(self, question: str, follow_up: bool = False) -> Iterator[str | ToolResult]:
         """Trả về từng câu ngay khi sinh xong, xen kẽ ToolResult khi Sidekick dùng công cụ.
@@ -173,6 +187,8 @@ class Sidekick:
             about_document = self.kb is not None and self.kb.last_document and DOCUMENT_QUESTION_RE.search(question)
             if self.toolbox is not None and not follow_up and not about_document:
                 routed = route_intent(question, self.settings.allow_internet)
+                if routed is not None and routed[0] == "web_search" and self._document_answers(question):
+                    routed = None  # "tìm số điện thoại đặt bàn": tài liệu đã có câu trả lời, không cần lên mạng
                 if routed is not None:
                     name, args = routed
                     result = self.toolbox.run(name, args)

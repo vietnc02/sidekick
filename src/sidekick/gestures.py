@@ -1,7 +1,9 @@
 """Nhận diện cử chỉ ngón tay qua webcam bằng MediaPipe Hand Landmarker.
 
 Đếm ngón bằng quy tắc hình học trên 21 điểm khớp tay, không cần train model.
-Một cử chỉ chỉ được phát ra khi giữ ổn định đủ lâu, và không lặp lại liên tục.
+- 🤏 Chụm ngón cái + ngón trỏ (3 ngón còn lại gập): kéo hai ngón ra xa để tăng âm lượng, chụm lại để giảm.
+  Âm lượng đổi theo từng nấc khi khoảng cách hai đầu ngón thay đổi, giữ yên thì không đổi.
+- 🖐️ Xòe cả bàn tay giữ 2 giây: tắt app.
 """
 
 from __future__ import annotations
@@ -52,13 +54,24 @@ class Gesture:
 
 
 GESTURES = {
-    "pause": Gesture("pause", "🖐️", "Tạm dừng"),
-    "resume": Gesture("resume", "👍", "Tiếp tục"),
-    "stop": Gesture("stop", "✊", "Dừng hẳn"),
-    "quit": Gesture("quit", "🤙", "Tắt app"),
+    "volume_up": Gesture("volume_up", "🔊", "Tăng âm lượng"),
+    "volume_down": Gesture("volume_down", "🔉", "Giảm âm lượng"),
+    "quit": Gesture("quit", "🖐️", "Tắt app"),
 }
-# Tắt app phải giữ lâu hơn để không tắt nhầm.
+# Nút trên giao diện (không còn là cử chỉ camera): tạm dừng / tiếp tục / dừng hẳn lời đang nói
+BUTTONS = {
+    "pause": Gesture("pause", "⏸", "Tạm dừng"),
+    "resume": Gesture("resume", "▶", "Tiếp tục"),
+    "stop": Gesture("stop", "⏹", "Dừng hẳn"),
+}
+# Tắt app phải giữ lâu để không tắt nhầm.
 HOLD_SECONDS = {"quit": 2.0}
+
+# Chỉnh âm lượng bằng 🤏: khoảng cách hai đầu ngón (chia cho cỡ lòng bàn tay, nên đứng gần/xa camera như nhau)
+PINCH_ARM_S = 0.3  # giữ dáng chụm bao lâu mới bắt đầu chỉnh (tránh lướt tay qua)
+PINCH_STEP = 0.12  # khoảng cách đổi thêm bao nhiêu thì tính một nấc
+PINCH_SMOOTH = 0.5  # làm mượt khoảng cách giữa các khung (bớt rung tay)
+PINCH_MAX_STEPS = 3  # tối đa số nấc trong một khung (tay vung nhanh)
 
 # Chỉ nhận cử chỉ khi tay được GIƠ LÊN chủ động trước camera (không phải tay đang gõ phím, chống cằm...):
 MIN_PALM = 0.12  # cổ tay -> gốc ngón giữa phải dài >= 12% chiều cao khung hình (tay đủ gần camera)
@@ -92,27 +105,47 @@ def extended_fingers(world) -> dict[str, bool]:
     return state
 
 
-def classify(image_lm, world_lm) -> str | None:
-    """Trả về tên cử chỉ hoặc None nếu không khớp cử chỉ nào."""
-    f = extended_fingers(world_lm)
-    fingers = [f["index"], f["middle"], f["ring"], f["pinky"]]
-    count = sum(fingers)
+def pinch_ratio(world) -> float:
+    """Khoảng cách đầu ngón cái - đầu ngón trỏ, tính theo cỡ lòng bàn tay (chụm ~0.1, mở rộng ~1.2)."""
+    palm = _dist(world[WRIST], world[MIDDLE_MCP]) or 1e-6
+    return _dist(world[THUMB_TIP], world[INDEX_TIP]) / palm
 
-    if count == 0:
-        if f["thumb"]:
-            # Ngón cái phải chỉ lên trên rõ ràng (trong ảnh, y nhỏ hơn là cao hơn).
-            # Tọa độ ảnh chuẩn hóa theo 640x480 nên nhân x với 4/3 để đo khoảng cách đúng tỉ lệ.
-            a, b = image_lm[WRIST], image_lm[MIDDLE_MCP]
-            palm = math.hypot((a.x - b.x) * 4 / 3, a.y - b.y)
-            if image_lm[INDEX_MCP].y - image_lm[THUMB_TIP].y > palm * 0.6:
-                return "resume"  # 👍
-            return None
-        return "stop"  # ✊ nắm tay (chỉ tính khi giơ lên gần camera, xem is_deliberate)
-    if fingers == [False, False, False, True] and f["thumb"]:
-        return "quit"  # 🤙 ngón cái + ngón út
-    if count == 4 and f["thumb"]:
-        return "pause"  # 🖐️ xòe cả bàn tay
+
+def classify(image_lm, world_lm) -> str | None:
+    """Trả về "quit" (🖐️ xòe cả bàn tay), "pinch" (🤏 dáng chỉnh âm lượng) hoặc None."""
+    f = extended_fingers(world_lm)
+    if f["index"] and f["middle"] and f["ring"] and f["pinky"] and f["thumb"]:
+        return "quit"
+    if not (f["middle"] or f["ring"] or f["pinky"]):
+        w = world_lm
+        palm = _dist(w[WRIST], w[MIDDLE_MCP])
+        # Ngón trỏ chìa ra phía trước (không cuộn vào lòng như khi nắm tay) và ngón cái không gập vào trong:
+        # khi chụm sát, ngón trỏ hơi cong nhưng đầu ngón vẫn xa cổ tay hơn hẳn gốc ngón.
+        index_out = _dist(w[INDEX_TIP], w[WRIST]) > _dist(w[INDEX_MCP], w[WRIST]) * 1.25
+        thumb_out = _dist(w[THUMB_TIP], w[MIDDLE_MCP]) > palm * 0.45
+        if index_out and thumb_out:
+            return "pinch"
     return None
+
+
+class PinchTracker:
+    """🤏 Đổi khoảng cách hai đầu ngón thành số nấc âm lượng: +n khi kéo ra xa, -n khi chụm lại, 0 khi giữ yên."""
+
+    def __init__(self):
+        self.reset()
+
+    def reset(self) -> None:
+        self.base: float | None = None  # khoảng cách lúc tính nấc gần nhất
+        self.level: float | None = None  # khoảng cách đã làm mượt
+
+    def update(self, ratio: float) -> int:
+        self.level = ratio if self.level is None else self.level * PINCH_SMOOTH + ratio * (1 - PINCH_SMOOTH)
+        if self.base is None:
+            self.base = self.level  # bắt đầu từ khoảng cách hiện tại: chưa đổi gì
+            return 0
+        steps = int((self.level - self.base) / PINCH_STEP)
+        self.base += steps * PINCH_STEP
+        return max(-PINCH_MAX_STEPS, min(PINCH_MAX_STEPS, steps))
 
 
 class GestureWatcher:
@@ -184,6 +217,7 @@ class GestureWatcher:
         since = 0.0
         last_fired: dict[str, float] = {}
         fired_current = False
+        pinch = PinchTracker()
 
         last_ts = -1
         frame_no = 0
@@ -216,6 +250,12 @@ class GestureWatcher:
                 now = time.monotonic()
                 if name != candidate:
                     candidate, since, fired_current = name, now, False
+                    pinch.reset()
+                elif name == "pinch":
+                    if now - since >= PINCH_ARM_S and (steps := pinch.update(pinch_ratio(result.hand_world_landmarks[0]))):
+                        gesture = GESTURES["volume_up" if steps > 0 else "volume_down"]
+                        for _ in range(abs(steps)):
+                            self.on_gesture(gesture)
                 elif (
                     name
                     and not fired_current
@@ -229,7 +269,8 @@ class GestureWatcher:
                 if self.on_frame and frame_no % 3 == 0:  # ~5 khung/giây là đủ để xem trước (đỡ tốn CPU)
                     preview = frame.copy()
                     self._draw(preview, result, None, 0, label=False)
-                    progress = min((now - since) / HOLD_SECONDS.get(candidate, self.hold_s), 1.0) if candidate else 0.0
+                    hold = PINCH_ARM_S if candidate == "pinch" else HOLD_SECONDS.get(candidate, self.hold_s)
+                    progress = min((now - since) / hold, 1.0) if candidate else 0.0
                     self.on_frame(preview, candidate, progress)
 
                 if self.show_window:
@@ -282,8 +323,8 @@ def test_cli() -> None:
     setup_console()
     settings = load_settings()
     print("Giơ tay trước camera. Cử chỉ:")
-    for g in GESTURES.values():
-        print(f"  {g.icon}  {g.name:<11} {g.label}")
+    print("  🤏  chụm ngón cái + ngón trỏ, kéo ra xa: tăng âm lượng · chụm lại: giảm âm lượng")
+    print("  🖐️  xòe cả bàn tay giữ 2 giây: tắt app (ở chế độ thử chỉ in ra, không tắt gì)")
     print("Nhấn Ctrl+C để thoát.\n")
     watcher = GestureWatcher(settings, lambda g: print(f"{g.icon}  {g.label}"), show_window=True)
     watcher.start()

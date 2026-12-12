@@ -14,6 +14,13 @@ import ollama
 from .config import Settings, load_settings
 
 TABLE = "chunks"
+CANDIDATES = 8  # số đoạn gần nghĩa nhất lấy ra trước khi chấm thêm bằng từ khóa
+# Từ hỏi / từ đệm: không tính khi so từ khóa giữa câu hỏi và đoạn tài liệu (đã bỏ dấu)
+STOP_WORDS = set(
+    "la gi ai bao nhieu may nao co khong cua va cac nhung cai nay do thi ma o trong cho voi duoc ve khi luc noi "
+    "tai lieu file tep van ban theo hoi ban minh toi em anh chi oi nhe nha vay the nhu sao hay giup tim xem biet "
+    "the nao bang mot hai mot it nhieu rat cung con da se dang roi nua thoi day kia ay nhi ha a u".split()
+)
 MAX_CHUNK_CHARS = 1200
 DOC_CHUNK_CHARS = 800
 DOCUMENT_TYPES = {".pdf", ".docx", ".txt", ".md"}
@@ -101,6 +108,24 @@ def split_markdown(path: Path, root: Path) -> list[dict]:
     ]
 
 
+def _fold(text: str) -> str:
+    import unicodedata
+
+    text = unicodedata.normalize("NFD", text.lower()).replace("đ", "d")
+    return "".join(c for c in text if unicodedata.category(c) != "Mn")
+
+
+def content_terms(text: str) -> set[str]:
+    """Từ mang nghĩa (đã bỏ dấu, bỏ từ hỏi/từ đệm): 'phí thành viên bao nhiêu' -> {phi, thanh, vien}."""
+    return {w for w in re.findall(r"[a-z0-9]+", _fold(text)) if w not in STOP_WORDS and (len(w) > 1 or w.isdigit())}
+
+
+def keyword_overlap(query: str, text: str) -> float:
+    """Tỉ lệ từ mang nghĩa của câu hỏi có mặt trong đoạn tài liệu (0..1). Câu hỏi không có từ nào -> 0."""
+    want = content_terms(query)
+    return len(want & content_terms(text)) / len(want) if want else 0.0
+
+
 class KnowledgeBase:
     def __init__(self, settings: Settings):
         self.settings = settings
@@ -186,34 +211,55 @@ class KnowledgeBase:
         self.last_document = self.focus_document = source  # các câu hỏi tiếp theo hiểu là hỏi về tài liệu này
         return dest, len(chunks)
 
-    def document_chunks(self, source: str, limit: int = 2) -> list[dict]:
-        """Các đoạn đầu của một tài liệu (dùng khi người dùng hỏi chung chung về 'tài liệu này')."""
+    def document_chunks(self, source: str, limit: int = 4, max_chars: int = 600) -> list[dict]:
+        """Đoạn rải đều từ đầu tới cuối một tài liệu (hỏi chung chung: 'tài liệu này nói gì', 'tóm tắt file').
+        Tài liệu dài thì không chỉ lấy phần mở đầu; mỗi đoạn cắt ngắn để vừa ngữ cảnh của model."""
         table = self.table
         if table is None:
             return []
         quoted = source.replace("'", "''")
-        rows = table.search().where(f"source = '{quoted}'", prefilter=True).limit(50).to_list()
+        rows = table.search().where(f"source = '{quoted}'", prefilter=True).limit(1000).to_list()
         rows.sort(key=lambda r: int(r["id"].rsplit("#", 1)[-1]) if r["id"].rsplit("#", 1)[-1].isdigit() else 0)
-        return rows[:limit]
+        if len(rows) > limit:
+            rows = [rows[round(i * (len(rows) - 1) / (limit - 1))] for i in range(limit)]
+        return [{**r, "text": r["text"][:max_chars]} for r in rows]
 
-    def search(self, query: str, focus: bool = False, source: str | None = None) -> list[dict]:
-        """Các đoạn gần nghĩa nhất với câu hỏi.
+    def search(self, query: str, focus: bool = False, source: str | None = None, prefer: str | None = None) -> list[dict]:
+        """Các đoạn liên quan nhất tới câu hỏi: vector (hiểu nghĩa) + so từ khóa (bắt tên riêng, số, viết tắt).
 
         Khoảng cách tuyệt đối của embedding không tách được "liên quan" và "không liên quan" (đo trên tài liệu
         thật: đoạn đúng có thể xa tới 0.65, câu chẳng liên quan lại chỉ 0.57), nhưng thứ hạng thì rất tốt.
-        Nên: câu hỏi thường chỉ lấy đoạn thật sát (rag_max_distance); khi biết người dùng đang hỏi về tài liệu
-        (focus) thì lấy các đoạn đứng đầu với ngưỡng nới rộng, model sẽ tự bỏ qua nếu không liên quan.
-        source: chỉ tìm trong một tài liệu.
+        Nên một đoạn được nhận khi: rất sát nghĩa (rag_max_distance); hoặc khá sát (rag_focus_max_distance) và
+        chứa phần lớn từ khóa của câu hỏi; hoặc (đang hỏi về tài liệu: focus / thuộc tài liệu prefer) khá sát và
+        có ít nhất vài từ khóa; hoặc chứa đủ mọi từ khóa (đoạn dài, câu hỏi ngắn kiểu "ai là thủ kho"). Xếp hạng ưu tiên đoạn có nhiều từ khóa và đoạn của tài liệu prefer.
+        source: chỉ tìm trong một tài liệu. prefer: tài liệu vừa gửi (ưu tiên nhưng vẫn tìm cả các tài liệu khác).
         """
         table = self.table
         if table is None:
             return []
-        q = table.search(self.embed([query])[0]).distance_type("cosine")
-        if source:
-            q = q.where(f"source = '{source.replace(chr(39), chr(39) * 2)}'", prefilter=True)
-        hits = q.limit(self.settings.rag_top_k).to_list()
-        cutoff = self.settings.rag_focus_max_distance if focus else self.settings.rag_max_distance
-        return [{**h, "text": h["text"][: self.settings.rag_max_chars]} for h in hits if h["_distance"] <= cutoff]
+        vector = self.embed([query])[0]
+
+        def nearest(only: str | None, k: int) -> list[dict]:
+            q = table.search(vector).distance_type("cosine")
+            if only:
+                q = q.where(f"source = '{only.replace(chr(39), chr(39) * 2)}'", prefilter=True)
+            return q.limit(k).to_list()
+
+        candidates = {h["id"]: h for h in nearest(source, CANDIDATES)}
+        if prefer and not source:
+            candidates.update({h["id"]: h for h in nearest(prefer, 4)})
+        strict, loose = self.settings.rag_max_distance, self.settings.rag_focus_max_distance
+        terms = content_terms(query)
+        scored = []
+        for h in candidates.values():
+            d = h["_distance"]
+            r = keyword_overlap(query, f"{h.get('title', '')} {h['text']}")
+            mine = focus or (prefer is not None and h["source"] == prefer)
+            if (d <= strict or (d <= loose and r >= 0.5) or (mine and d <= loose and (r >= 0.25 or not terms))
+                    or (r >= 0.99 and len(terms) >= 2 and d <= 0.85)):  # chứa đủ mọi từ khóa (tên riêng, mã số...)
+                scored.append((d - 0.2 * r - (0.05 if prefer and h["source"] == prefer else 0.0), h))
+        scored.sort(key=lambda x: x[0])
+        return [{**h, "text": h["text"][: self.settings.rag_max_chars]} for _, h in scored[: self.settings.rag_top_k]]
 
 
 def ingest_cli() -> None:

@@ -83,6 +83,7 @@ class Core:
         self.speaker = None
         self.listener = self.transcriber = None
         self.watcher = None
+        self._last_volume_pill: tuple[str, float] = ("", 0.0)  # (cử chỉ âm lượng gần nhất, lúc hiện dòng báo)
 
     # ---------- khởi động ----------
 
@@ -180,10 +181,11 @@ class Core:
             self.events.put(("say", text.strip(), False, None))
 
     def trigger_gesture(self, name: str) -> None:
-        from .gestures import GESTURES
+        """Nút trên giao diện (⏸ ▶ ⏹) hoặc cử chỉ giả lập."""
+        from .gestures import BUTTONS, GESTURES
 
-        if name in GESTURES:
-            self._on_gesture(GESTURES[name])
+        if found := BUTTONS.get(name) or GESTURES.get(name):
+            self._on_gesture(found)
 
     def stop_speaking(self) -> None:
         self._interrupt()
@@ -299,6 +301,17 @@ class Core:
 
     def _on_gesture(self, gesture) -> None:
         """Cử chỉ (hoặc nút tương ứng) được xử lý NGAY, kể cả khi Sidekick đang bận nói."""
+        if gesture.name in {"volume_up", "volume_down"}:
+            from . import system
+
+            step = max(2, int(self.settings.gesture_volume_step))
+            system.volume_change(step if gesture.name == "volume_up" else -step)
+            # Kéo ngón đổi nhiều nấc liên tục: chỉ hiện một dòng mỗi lúc, không làm đầy khung chat
+            now = time.monotonic()
+            if gesture.name != self._last_volume_pill[0] or now - self._last_volume_pill[1] > 2.0:
+                self.ui.gesture(gesture.icon, gesture.label)
+            self._last_volume_pill = (gesture.name, now)
+            return
         self.ui.gesture(gesture.icon, gesture.label)
         if gesture.name == "pause":
             if self.speaker and (self.speaker.busy or self.thinking.is_set()):

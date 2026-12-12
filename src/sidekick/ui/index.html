@@ -228,6 +228,11 @@
   .sched .del { border: 0; background: transparent; color: var(--muted); cursor: pointer; font-size: 16px; padding: 6px; border-radius: 50%; }
   .sched .del:hover { background: var(--chip-hover); color: var(--danger); }
   .panel-hint { border-top: 1px solid var(--border); padding: 10px 12px 12px; font-size: 12.5px; color: var(--muted); line-height: 1.5; }
+  /* Kéo file vào cửa sổ: phủ một lớp gợi ý thả tài liệu */
+  .drop-hint { position: fixed; inset: 8px; z-index: 50; display: none; align-items: center; justify-content: center;
+    text-align: center; padding: 20px; border: 2.5px dashed #0084ff; border-radius: 16px;
+    background: rgba(0, 132, 255, .08); color: #0084ff; font-weight: 600; pointer-events: none; }
+  body.dragging .drop-hint { display: flex; }
 </style>
 </head>
 <body>
@@ -288,7 +293,7 @@
       <span>✉️ nhắn tin hộ</span><span>⏯️ nhạc, video</span><span>🔊 âm lượng</span><span>📸 chụp màn hình</span>
     </div>
     <div class="gestures">
-      <span>🖐️ tạm dừng</span><span>👍 tiếp tục</span><span>✊ dừng hẳn</span><span>🤙 giữ 2s: tắt app</span>
+      <span>🤏 kéo ra xa: tăng âm lượng</span><span>🤏 chụm lại: giảm âm lượng</span><span>🖐️ xòe tay giữ 2s: tắt app</span>
     </div>
   </div>
 </main>
@@ -327,7 +332,7 @@
 const $ = (id) => document.getElementById(id);
 const chat = $("chat");
 const GESTURE_LABELS = {
-  pause: "🖐️ Tạm dừng", resume: "👍 Tiếp tục", stop: "✊ Dừng hẳn", quit: "🤙 Tắt app (giữ 2 giây)",
+  pinch: "🤏 Kéo ra: to hơn · chụm lại: nhỏ hơn", quit: "🖐️ Tắt app (giữ 2 giây)",
 };
 // Robot vẽ bằng SVG: đầu, ăng-ten, tai, màn hình mặt, hai mắt, miệng (khung 64x64).
 const ROBOT_SVG = `<svg class="robot" viewBox="0 0 64 64" aria-hidden="true">
@@ -484,7 +489,7 @@ window.ui = {
   frame(dataUrl, candidate, progress) {
     $("camWait").classList.add("hidden");
     const img = $("camImg"); img.classList.remove("hidden"); img.src = dataUrl;
-    $("camLabel").textContent = candidate ? GESTURE_LABELS[candidate] : "Giơ tay trước camera";
+    $("camLabel").textContent = candidate ? (GESTURE_LABELS[candidate] || candidate) : "Giơ tay trước camera";
     $("camBar").style.width = Math.round((progress || 0) * 100) + "%";
   },
   focusInput() {  // nhấn nhanh phím tắt: vào ô chat để gõ
@@ -628,6 +633,15 @@ $("btnSchedule").onclick = openSchedule;
 $("btnCloseSchedule").onclick = closeSchedule;
 
 $("btnAttach").onclick = () => call("attach");
+// Kéo-thả tài liệu: Python nhận file thật (app.py _enable_file_drop), ở đây chỉ hiện lớp gợi ý
+const dropHint = document.createElement("div"); dropHint.className = "drop-hint";
+dropHint.textContent = "📎 Thả tài liệu vào đây (PDF, Word, TXT, MD) để hỏi đáp";
+document.body.appendChild(dropHint);
+let dragDepth = 0;
+const hasFiles = (e) => [...(e.dataTransfer?.types || [])].includes("Files");
+document.addEventListener("dragenter", (e) => { if (hasFiles(e)) { dragDepth++; document.body.classList.add("dragging"); } });
+document.addEventListener("dragleave", () => { if (--dragDepth <= 0) { dragDepth = 0; document.body.classList.remove("dragging"); } });
+document.addEventListener("drop", () => { dragDepth = 0; document.body.classList.remove("dragging"); });
 $("cam").onclick = () => $("cam").classList.toggle("small");
 for (const c of document.querySelectorAll(".chip[data-g]")) c.onclick = () => call("gesture", c.dataset.g);
 

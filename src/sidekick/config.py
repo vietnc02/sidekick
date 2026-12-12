@@ -30,7 +30,7 @@ class Settings:
     # RAG
     embed_model: str = "bge-m3"
     embed_on_cpu: bool = True  # giữ VRAM cho LLM
-    rag_top_k: int = 2  # số đoạn tài liệu đưa vào prompt
+    rag_top_k: int = 3  # số đoạn tài liệu đưa vào prompt (câu hỏi cần ghép thông tin từ nhiều đoạn)
     rag_temperature: float = 0.1  # trả lời từ tài liệu: bám sát văn bản, không bịa thêm chi tiết
     rag_max_chars: int = 900  # cắt ngắn mỗi đoạn tài liệu đưa vào model (prompt dài = trả lời chậm)
     # cosine distance, càng nhỏ càng giống. Đo thực tế: câu hỏi đúng chủ đề <= 0.32, câu chào hỏi >= 0.53
@@ -68,6 +68,7 @@ class Settings:
     camera_index: int = 0
     gesture_hold_ms: int = 800  # giữ cử chỉ bao lâu mới tính
     gesture_cooldown_ms: int = 1500  # tránh phát lặp cùng một cử chỉ
+    gesture_volume_step: int = 4  # 🤏 mỗi nấc kéo/chụm ngón đổi âm lượng bao nhiêu % (bội số của 2)
 
     # Cửa sổ app
     always_on_top: bool = True  # luôn nổi trên các cửa sổ khác

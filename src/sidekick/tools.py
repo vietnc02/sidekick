@@ -562,6 +562,158 @@ PLAY_FIRST_RE = re.compile(
     re.IGNORECASE,
 )
 
+# ---------------------------------------------------------------- YouTube: chọn video theo yêu cầu
+# Hiểu theo thành phần thay vì từng mẫu câu: câu có nói tới YouTube/video + một "cách chọn"
+# (mới nhất, nhiều view nhất, thứ N, đang live, mở kênh, video đầu tiên) -> tách ra từ khóa còn lại.
+# Ví dụ: "lên youtube tìm bomman rồi mở video mới nhất", "video mới nhất của bomman", "bomman đang live à, mở xem",
+# "mở video thứ 2 về nấu phở trên youtube", "vào kênh bomman", "phát video nhiều view nhất của Sơn Tùng",
+# và nói tiếng Anh: "open the latest video of bomman", "watch bomman live", "open bomman channel".
+_YT_ANY = r"(?:youtube|you tube|du túp|diu túp|iu túp|yu túp|du tốp|diu tốp|yt)"
+_LATEST = (r"(?:mới nhất|gần đây nhất|gần nhất|mới ra|mới đăng|mới up|mới lên|vừa đăng|vừa ra|vừa up|mới toanh|"
+           r"latest|newest|most recent)")
+_POPULAR = (r"(?:nhiều (?:view|lượt xem|lượt view|người xem|lượt thích|like) nhất|được xem nhiều nhất|hot nhất|"
+            r"nổi (?:tiếng|bật) nhất|phổ biến nhất|viral nhất|đỉnh nhất|hay nhất|"
+            r"most (?:viewed|popular|watched|liked)|hottest|top(?:\s+1)?(?=\s+(?:video|clip|bài|mv|songs?|videos?)))")
+_LIVE = (r"(?:đang live|đang stream|đang phát trực tiếp|đang trực tiếp|phát trực tiếp|buổi trực tiếp|livestream|"
+         r"live stream|is live|live now|streaming|live|stream)")
+_ORD = {"nhất": 1, "một": 1, "hai": 2, "ba": 3, "bốn": 4, "tư": 4, "năm": 5, "sáu": 6, "bảy": 7, "tám": 8, "chín": 9,
+        "mười": 10, "second": 2, "third": 3, "fourth": 4, "fifth": 5, "2nd": 2, "3rd": 3, "4th": 4, "5th": 5}
+_NTH = (rf"(?:(?:thứ|số|number|no\.?|#)\s*(?P<n>\d{{1,2}}|{'|'.join(k for k in _ORD if not k[0].isdigit())})"
+        rf"|(?P<n2>second|third|fourth|fifth|2nd|3rd|4th|5th))")
+_FIRST = r"(?:đầu tiên|bất kỳ|bất kì|nào đó|nào cũng được|(?:1|một)\s+(?:video|clip|bài|cái|vid)|first|any)"
+_KIND = (r"(?:video|videos|clip|vid|mv|music video|bài hát|bài nhạc|ca khúc|bài|tập|livestream|buổi live|buổi stream|"
+         r"buổi phát trực tiếp|live|stream|shorts?|nhạc|kết quả|song|songs|upload|result)")
+_TIME = r"(?:hôm nay|hôm qua|tuần này|gần đây|vừa rồi|today|yesterday|this week)"
+_PLAY_VERB = (r"(?:mở|phát|bật|xem|coi|nghe|chơi|play|chạy|chọn|bấm vào|bấm|click vào|nhấn vào|vào|open|watch|"
+              r"show me|show|put on|pull up|go to|visit)")
+_ANY_VERB = rf"(?:{_PLAY_VERB}|lên|truy cập|tìm kiếm|tìm|search for|search|find|tra cứu|tra|kiếm)"
+_ME_WORDS = r"(?:mình|tôi|tớ|em|anh|chị|con|cháu|tui|tao|bọn mình|chúng tôi|me)"
+_PRONOUN = r"(?:nó|họ|đó|này|kia|ấy|anh ấy|chị ấy|kênh đó|kênh này|kênh ấy|có ai|ai|kênh nào|người nào|anyone|someone)"
+_OTHER_SITE = re.compile(
+    r"(?<!\w)(?:google|shopee|lazada|tiki|tiktok|facebook|github|wikipedia|wiki|spotify|bản đồ|google maps|vnexpress|"
+    r"stack overflow|zalo|messenger|telegram|discord|thư mục|folder|tệp|file|ổ đĩa)(?!\w)", re.IGNORECASE)
+_THEN = (rf"(?:\s*,?\s+(?:rồi sau đó|và sau đó|xong rồi|sau đó|tiếp theo|rồi|xong|và|thì|để|then|and)\s+|\s*,\s*)"
+         rf"(?={_ANY_VERB}(?!\w))")
+# "có video mới không", "bài mới của Đen", "video hôm nay của X", "có video gì mới", "ra video mới chưa", "new video"
+_NEW = (rf"(?:(?:{_KIND})\s+(?:(?:gì|nào)\s+)?(?:mới|{_TIME})(?!\w)(?!\s+nhất)|"
+        rf"new\s+(?:video|videos|clip|song|upload|episode))")
+_STRIP_HEAD = [
+    re.compile(r"^(?:hãy|làm ơn|bạn|giúp tôi|giúp mình|cho tôi|cho mình|thử|khi|lúc|sau khi|please|can you|could you)\s+",
+               re.IGNORECASE),
+    re.compile(rf"^{_ANY_VERB}(?:\s+(?:ra|lên))?(?:\s+(?:cho|giúp|hộ|giùm)(?:\s+{_ME_WORDS})?)?(?:\s+me)?(?:\s+|$)",
+               re.IGNORECASE),
+    re.compile(rf"^(?:(?:trên|trong|ở|vào|lên|on)\s+)?(?:trang\s+|app\s+)?{_YT_ANY}(?!\w)\s*", re.IGNORECASE),
+    re.compile(r"^(?:the|a|an|cái|con|mấy|các)\s+", re.IGNORECASE),
+    re.compile(rf"^(?:(?:1|một)\s+)?{_KIND}(?!\w)\s*", re.IGNORECASE),
+    re.compile(rf"^(?:{_LATEST}|{_POPULAR}|{_FIRST}|{_NTH}|{_LIVE}|{_TIME}|mới|new)(?!\w)\s*", re.IGNORECASE),
+    re.compile(r"^(?:của|về|từ|bên|trên|of|from|by|about|on)\s+", re.IGNORECASE),
+    re.compile(rf"^(?:kênh|channel)(?:\s+{_YT_ANY})?(?!\w)\s*", re.IGNORECASE),
+]
+_STRIP_TAIL = [
+    re.compile(rf"\s*,?\s+(?:trên|ở|qua|bằng|trong|của|on|from|at)\s+(?:trang\s+|app\s+)?{_YT_ANY}(?!\w).*$", re.IGNORECASE),
+    re.compile(rf"\s+(?:{_LATEST}|{_POPULAR}|{_FIRST}|{_NTH}|{_LIVE}|{_TIME})$", re.IGNORECASE),
+    re.compile(r"\s+(?:không|chưa|à|ạ|hả|nhỉ|thế|vậy|kìa|đâu|gì|nào|chưa nhỉ|now|please|right now)$", re.IGNORECASE),
+    re.compile(rf"\s+(?:(?:có|ra|đăng|up|lên|vừa ra|đã ra|đã đăng|đã có)\s+)?(?:(?:cái|1|một)\s+)?(?:{_KIND}\s+)?"
+               rf"(?:(?:gì|nào)\s+)?(?:mới|{_LATEST}|{_LIVE}|{_TIME})$", re.IGNORECASE),
+    re.compile(rf"\s+(?:(?:cái|các|mấy|1|một)\s+)?{_KIND}$", re.IGNORECASE),  # "bomman video (mới nhất)"
+    re.compile(r"\s+(?:kênh|channel)$", re.IGNORECASE),  # "open bomman channel"
+    re.compile(r"'s$", re.IGNORECASE),  # "bomman's latest video"
+    re.compile(rf"\s+(?:của\s+)?{_PRONOUN}$", re.IGNORECASE),
+    re.compile(rf"\s+(?:đi|nhé|nha|nhá|với|lên|nào|luôn|ngay|giúp|hộ|giùm|cho|for me)(?:\s+{_ME_WORDS})?$", re.IGNORECASE),
+]
+# Phần sau "của/of": thường là đúng tên kênh, kể cả khi tên chứa chữ như "kênh", "nhạc", "live" (Kênh 14, Nhạc Trẻ...)
+_OWNER_RE = re.compile(r"^.*(?<!\w)(?P<mark>của|of|from|by|kênh|channel)\s+(?P<name>.+)$", re.IGNORECASE)  # chữ cuối
+
+
+def _is_empty_subject(text: str) -> bool:
+    words = text.lower().split()
+    return (not words or all(w in FILLER_WORDS or w in {"có", "ai", "kênh", "nào", "người", "gì"} for w in words)
+            or bool(re.fullmatch(rf"{_PRONOUN}|{_YT_ANY}", text, re.IGNORECASE)))
+
+
+def _yt_subject(clause: str) -> str:
+    """Bỏ động từ, tên YouTube, loại video, cách chọn, đại từ ở hai đầu một vế câu -> phần còn lại là từ khóa."""
+    text = SEARCH_BAR_RE.sub("", clause).strip(" ,.!?")
+    while True:
+        before = text
+        for pattern in _STRIP_HEAD:
+            text = pattern.sub("", text, count=1).strip(" ,.!?")
+        for pattern in _STRIP_TAIL:
+            text = pattern.sub("", text, count=1).strip(" ,.!?")
+        if text == before:
+            break
+    return "" if _is_empty_subject(text) else text
+
+
+def _yt_owner(clause: str) -> str:
+    """'video mới nhất của Kênh 14 trên YouTube' -> 'Kênh 14': chỉ bỏ phần đuôi, giữ nguyên tên sau 'của'."""
+    if not (m := _OWNER_RE.search(clause)):
+        return ""
+    text = re.sub(r"^(?:kênh|channel)\s+(?:của|of)\s+", "", m.group("name").strip(" ,.!?"), flags=re.IGNORECASE)
+    while True:
+        before = text
+        for pattern in _STRIP_TAIL:
+            text = pattern.sub("", text, count=1).strip(" ,.!?")
+        if text == before:
+            break
+    if m.group("mark").lower() in {"kênh", "channel"} and len(re.sub(r"\W", "", text)) <= 3:
+        text = f"{m.group('mark')} {text}"  # "mở kênh 14" -> "kênh 14" (tên quá ngắn thì giữ chữ "kênh")
+    return "" if _is_empty_subject(text) else text
+
+
+def find_youtube_pick(text: str) -> tuple[str, dict] | None:
+    """Câu muốn chọn một video/kênh cụ thể trên YouTube -> ("play_youtube", {"query", "pick"[, "n", "alt", "shorts"]}).
+    pick: latest | popular | nth | live | channel | first. alt: tên đầy đủ sau "của" khi khác query (thử khớp kênh
+    trước). Không phải YouTube hoặc không có cách chọn -> None."""
+    if QUESTION_RE.search(text) or _OTHER_SITE.search(text):
+        return None
+    flags = re.IGNORECASE
+    has_yt = re.search(rf"(?<!\w){_YT_ANY}(?!\w)", text, flags)
+    has_kind = re.search(rf"(?<!\w)(?:{_KIND}|kênh|channel)(?!\w)", text, flags)
+    has_verb = re.search(rf"(?<!\w)(?:{_PLAY_VERB}|đang)(?!\w)", text, flags)
+    pick, n = None, 1
+    if re.search(rf"(?<!\w)(?:{_LATEST}|{_NEW})(?!\w)", text, flags):
+        pick = "latest"
+    elif re.search(rf"(?<!\w){_POPULAR}(?!\w)", text, flags):
+        pick = "popular"
+    elif m := re.search(rf"(?<!\w){_NTH}(?!\w)", text, flags):
+        word = (m.group("n") or m.group("n2")).lower()
+        n = int(word) if word.isdigit() else _ORD[word]
+        pick = "first" if n == 1 else "nth"
+    elif re.search(rf"(?<!\w){_LIVE}(?!\w)", text, flags) and (has_yt or has_verb):
+        pick = "live"
+    elif re.search(rf"(?<!\w)(?:{_ANY_VERB}(?:\s+(?:cho|giúp)\s+\w+)?\s+(?:trang\s+)?|{_KIND}\s+(?:của|of|from)\s+)"
+                   rf"(?:kênh|channel)(?!\w)", text, flags) or (
+            re.search(r"(?<!\w)(?:kênh|channel)(?!\w)", text, flags) and (has_verb or has_yt)
+            and not re.search(rf"(?<!\w){_KIND}(?!\w)", text, flags)):
+        pick = "channel"  # "vào kênh bomman", "mở youtube kênh văn tùng", "open bomman channel"
+    elif re.search(rf"(?<!\w){_FIRST}(?!\w)", text, flags) and re.search(rf"(?<!\w){_PLAY_VERB}(?!\w)", text, flags):
+        pick = "first"
+    # "mới nhất của bomman": không nói "video" nhưng có "của <tên>" ngay sau cách chọn
+    owner_only = pick in {"latest", "popular", "live"} and re.match(
+        rf"^(?:{_ANY_VERB}\s+)?(?:cái\s+)?(?:{_LATEST}|{_POPULAR}|{_LIVE})\s+(?:của|of|from|by)\s+", text, flags)
+    if pick is None or not (has_yt or has_kind or owner_only):
+        return None
+    alt = ""
+    if quoted := (re.search(r"[\"“«]([^\"”»]+)[\"”»]", text) or re.search(r"(?<!\w)'([^']+)'(?!\w)", text)):
+        query = quoted.group(1).strip(" ,.")  # trong ngoặc kép là tên chính xác, giữ nguyên
+    else:
+        query = ""
+        for clause in re.split(_THEN, text, flags=flags):
+            if query := _yt_subject(clause):
+                alt = _yt_owner(clause)
+                break
+    if not query:
+        return None
+    args = {"query": query} if pick == "first" else {"query": query, "pick": pick}
+    if pick == "nth":
+        args["n"] = n
+    if alt and re.sub(r"\W", "", alt.lower()) != re.sub(r"\W", "", query.lower()):
+        args["alt"] = alt
+    if pick == "latest" and re.search(r"(?<!\w)shorts?(?!\w)", text, flags):
+        args["shorts"] = True  # "shorts mới nhất của X": lấy Shorts, bình thường thì bỏ qua Shorts
+    return "play_youtube", args
+
 
 def find_site_search(text: str) -> tuple[str, str] | None:
     """Trả (tên trang, từ khóa) nếu người dùng muốn tìm kiếm ngay trên một trang cụ thể."""
@@ -571,7 +723,9 @@ def find_site_search(text: str) -> tuple[str, str] | None:
             site = SEARCH_SITE_ALIASES.get(site, site)
             query = SEARCH_BAR_RE.sub("", m.group("q")).replace('"', " ").replace("“", " ").replace("”", " ").replace("'", " ")
             query = re.sub(r"\s+", " ", query)
-            query = MEDIA_TAIL_RE.sub("", query).strip(" ,.")
+            if not re.search(r"(?<!\w)tai nghe$", query, re.IGNORECASE):  # "tai nghe" là món hàng, không phải "nghe" thừa
+                query = MEDIA_TAIL_RE.sub("", query)
+            query = query.strip(" ,.")
             query = re.sub(r"^(?:về|xem|kiếm)\s+", "", query, flags=re.IGNORECASE)
             if query and not all(w in FILLER_WORDS for w in query.lower().split()):
                 return site, query
@@ -602,9 +756,187 @@ def find_youtube_query(text: str) -> str | None:
     query = re.sub(rf"^(?:trên|ở|qua|bằng)\s+{_YT}(?!\w).*$", "", query, flags=re.IGNORECASE)  # "nghe nhạc trên YouTube"
     query = MEDIA_TAIL_RE.sub("", query).strip(" ,.")
     words = query.lower().split()
-    if not words or all(w in FILLER_WORDS for w in words) or re.fullmatch(_YT, query.lower()):
-        return None
+    if not words or all(w in FILLER_WORDS for w in words) or re.fullmatch(_YT, query.lower()) or not _yt_subject(query):
+        return None  # "mở video mới nhất": không có tên bài/kênh
     return query
+
+
+# Bộ lọc của trang kết quả YouTube (tham số sp): xếp theo ngày đăng / lượt xem, chỉ live, chỉ kênh
+YT_FILTERS = {"latest": "CAI%253D", "popular": "CAM%253D", "live": "EgJAAQ%253D%253D", "channel": "EgIQAg%253D%253D"}
+
+
+def youtube_search_url(query: str, pick: str = "first") -> str:
+    url = "https://www.youtube.com/results?search_query=" + urllib.parse.quote(query)
+    return url + (f"&sp={YT_FILTERS[pick]}" if pick in YT_FILTERS else "")
+
+
+def _yt_page(url: str) -> str:
+    """Trang YouTube khá nặng (~1 MB): chờ lâu hơn và thử lại một lần nếu mạng chập chờn."""
+    try:
+        return _http_get(url, timeout=10).decode("utf-8", "ignore")
+    except OSError:
+        return _http_get(url, timeout=10).decode("utf-8", "ignore")
+
+
+def _yt_videos(page: str) -> list[tuple[str, str]]:
+    """Các video (id, tiêu đề) theo thứ tự trên trang kết quả, bỏ trùng."""
+    seen, out = set(), []
+    for m in re.finditer(r'"videoRenderer":\{"videoId":"([\w-]{11})"', page):
+        if m.group(1) in seen:
+            continue
+        seen.add(m.group(1))
+        title = re.search(r'"title":\{"runs":\[\{"text":"((?:[^"\\]|\\.)+)"', page[m.end(): m.end() + 4000])
+        try:
+            out.append((m.group(1), json.loads(f'"{title.group(1)}"') if title else ""))
+        except ValueError:
+            out.append((m.group(1), ""))
+    if not out:  # YouTube đổi cách hiển thị: lấy các mã video có trên trang
+        out = [(vid, "") for vid in dict.fromkeys(re.findall(r'"videoId":"([\w-]{11})"', page))]
+    return out
+
+
+def _squash(text: str) -> str:
+    return re.sub(r"[^a-z0-9]", "", _fold(text))
+
+
+_CHANNEL_RE = re.compile(r'"channelRenderer":\{"channelId":"(UC[\w-]{22})","title":\{"simpleText":"([^"]+)"')
+
+
+def _yt_channel(query: str, page: str, loose: bool = True) -> tuple[str, str] | None:
+    """Kênh người dùng nói tới (so bỏ dấu, bỏ khoảng trắng: 'tructiepgame' = 'Trực Tiếp Game').
+    1) kênh trùng tên trong kết quả tìm thường; 2) @handle của chủ video trùng tên;
+    3) tìm riêng mục Kênh: trùng tên, rồi (loose) tới kênh đứng đầu có tên bắt đầu bằng từ khóa ('đen vâu' ->
+    'Đen Vâu Official') hoặc gần giống do nghe/gõ nhầm ('văn tùn' -> 'Văn Tùng')."""
+    want = _squash(query)
+    if not want:
+        return None
+    for m in _CHANNEL_RE.finditer(page):
+        if _squash(m.group(2)) == want:
+            return m.group(1), m.group(2)
+    for m in re.finditer(r'"browseId":"(UC[\w-]{22})","canonicalBaseUrl":"/@([^"]+)"', page):
+        handle = urllib.parse.unquote(m.group(2))
+        if _squash(handle) == want:
+            return m.group(1), handle
+    try:
+        found = _CHANNEL_RE.findall(_yt_page(youtube_search_url(query, "channel")))
+    except OSError:
+        return None
+    for cid, name in found:
+        if _squash(name) == want:
+            return cid, name
+    if loose and len(want) >= 4:
+        for cid, name in found[:3]:
+            if "chủ đề" in name.lower() or "topic" in name.lower():  # bỏ kênh "- Chủ đề" YouTube tự tạo
+                continue
+            got = _squash(name)
+            if got.startswith(want) or difflib.SequenceMatcher(None, got, want).ratio() >= 0.85:
+                return cid, name
+    return None
+
+
+def _is_short(video_id: str) -> bool:
+    """Shorts mở được ở /shorts/<id> (200); video thường bị chuyển hướng về /watch (303)."""
+
+    class _NoRedirect(urllib.request.HTTPRedirectHandler):
+        def redirect_request(self, *args, **kwargs):
+            return None
+
+    req = urllib.request.Request(f"https://www.youtube.com/shorts/{video_id}", method="HEAD",
+                                 headers={"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) Sidekick/0.1"})
+    try:
+        with urllib.request.build_opener(_NoRedirect).open(req, timeout=5) as r:
+            return r.status == 200
+    except OSError:
+        return False  # 303 (video thường) hoặc lỗi mạng: coi như video thường
+
+
+def _yt_feed_latest(channel_id: str, shorts: bool = False) -> tuple[str, str, str] | None:
+    """Video mới nhất của kênh -> (id, tiêu đề, tên kênh). Đọc RSS (mới nhất trước, gồm cả buổi live), bỏ qua
+    Shorts trừ khi người dùng hỏi Shorts; RSS lỗi thì lấy video đầu ở tab Video của kênh (tab này không có Shorts)."""
+    import html as htmllib
+
+    try:
+        feed = _yt_page(f"https://www.youtube.com/feeds/videos.xml?channel_id={channel_id}")
+        author = re.search(r"<author>\s*<name>([^<]+)</name>", feed)
+        author = htmllib.unescape(author.group(1)) if author else ""
+        entries = re.findall(r"<yt:videoId>([\w-]{11})</yt:videoId>.*?<title>([^<]+)</title>", feed, re.S)
+        for i, (vid, title) in enumerate(entries[:8]):
+            if i == len(entries[:8]) - 1 or _is_short(vid) == shorts:
+                return vid, htmllib.unescape(title), author
+    except OSError:
+        pass
+    page = _yt_page(f"https://www.youtube.com/channel/{channel_id}/videos")
+    if m := re.search(r'"videoId":"([\w-]{11})"', page):
+        title = re.search(r'"title":\{"content":"((?:[^"\\]|\\.)+)"', page)
+        return m.group(1), json.loads(f'"{title.group(1)}"') if title else "", ""
+    return None
+
+
+@dataclass
+class YouTubePick:
+    url: str
+    title: str  # tiêu đề video (hoặc tên kênh khi mở kênh)
+    channel: str = ""  # tên kênh nếu tìm ra đúng kênh
+    note: str = ""  # vd "không live": đã đổi sang việc gần nhất
+
+
+def youtube_pick(query: str, pick: str = "first", n: int = 1, shorts: bool = False, alt: str = "") -> YouTubePick | None:
+    """Tìm đúng thứ người dùng muốn trên YouTube. pick:
+    first/nth: video thứ n trong kết quả tìm; latest: video mới nhất của kênh trùng tên (không có kênh thì video
+    mới đăng nhất); popular: nhiều lượt xem nhất; live: kênh đang live (không live thì video mới nhất);
+    channel: trang kênh. alt: tên đầy đủ sau "của" (vd "Kênh 14" khi query là "14"), thử khớp kênh trước và
+    dùng làm từ khóa khi không có kênh. Lỗi mạng / không thấy -> None (bên ngoài mở trang kết quả có bộ lọc)."""
+    watch = "https://www.youtube.com/watch?v="
+    if alt and pick in {"latest", "live", "channel", "popular"}:
+        try:
+            if exact := _yt_channel(alt, _yt_page(youtube_search_url(alt)), loose=False):
+                query = alt
+        except Exception:
+            exact = None
+    else:
+        exact = None
+    try:
+        page = _yt_page(youtube_search_url(query))
+    except Exception:
+        return None
+    note = ""
+    try:
+        channel = exact or (_yt_channel(query, page) if pick in {"latest", "live", "channel", "popular"} else None)
+        if channel:
+            cid, name = channel
+            if pick == "channel":
+                return YouTubePick(f"https://www.youtube.com/channel/{cid}", name, name)
+            if pick == "live":
+                live = _yt_page(f"https://www.youtube.com/channel/{cid}/live")
+                vid = re.search(r'"videoDetails":\{"videoId":"([\w-]{11})"', live)
+                if vid and re.search(r'"isLive(?:Now)?":true', live):
+                    title = re.search(r'"videoDetails":\{[^{}]*?"title":"((?:[^"\\]|\\.)+)"', live)
+                    return YouTubePick(watch + vid.group(1), json.loads(f'"{title.group(1)}"') if title else name, name)
+                pick, note = "latest", "không live"
+            if pick == "latest" and (latest := _yt_feed_latest(cid, shorts)):
+                return YouTubePick(watch + latest[0], latest[1] or name, latest[2] or name, note)
+            if pick == "popular":
+                ranked = _yt_videos(_yt_page(youtube_search_url(name, "popular")))
+                if ranked:
+                    return YouTubePick(watch + ranked[0][0], ranked[0][1] or query, name)
+    except Exception:
+        pass  # không lấy được theo kênh: tìm theo từ khóa bên dưới
+    try:
+        if pick == "channel":
+            return None
+        if alt and not exact:
+            query = alt  # không có kênh nào: tìm theo cả cụm người dùng nói ("nhạc trẻ" thay vì "trẻ")
+            page = _yt_page(youtube_search_url(query))
+        if pick in {"latest", "popular", "live"}:
+            page = _yt_page(youtube_search_url(query, pick))
+        videos = _yt_videos(page)
+        index = max(n, 1) - 1 if pick == "nth" else 0
+        if index < len(videos):
+            vid, title = videos[index]
+            return YouTubePick(watch + vid, title or query, note=note)
+    except Exception:
+        pass
+    return None
 
 
 def _clean_msg(*parts: str) -> str:
@@ -936,9 +1268,13 @@ def find_system_command(t: str) -> tuple[str, dict] | None:
         return "screenshot", {}
     if MUTE_RE.search(t):
         return "volume", {"mode": "mute"}
-    # "giảm âm lượng 20%" là giảm thêm 20%, còn "âm lượng 50%" là đặt về 50%: xét tăng/giảm trước
+    # "giảm âm lượng 20%" là giảm thêm 20%, còn "âm lượng 50%" là đặt về 50%: xét tăng/giảm trước.
+    # "tăng âm lượng lên 80%", "giảm xuống còn 20%": có "lên/xuống/tới/còn" trước con số là đặt về mức đó
     for pattern, sign in ((VOLUME_UP_RE, 1), (VOLUME_DOWN_RE, -1)):
         if pattern.search(t):
+            if to := re.search(r"(?<!\w)(?:lên|xuống|tới|đến|về|còn|xuống còn|lên tới|lên đến)\s+(?:mức\s+)?(?P<n>\d{1,3})\s*(?:%|phần trăm)",
+                               t, re.IGNORECASE):
+                return "volume", {"mode": "set", "percent": min(int(to.group("n")), 100)}
             step = STEP_RE.search(t)
             return "volume", {"mode": "change", "percent": sign * (int(step.group("n")) if step else 10)}
     if m := VOLUME_SET_RE.search(t):
@@ -1010,12 +1346,20 @@ def _route(t: str, allow_internet: bool) -> tuple[str, dict] | None:
     # Dạy từ mới cho nhận dạng giọng nói
     if found := find_learn_command(t):
         return found
+    # Nhiều việc nối bằng "rồi": "mở Zalo rồi tăng âm lượng 50%", "chụp màn hình xong khóa máy"
+    if found := find_sequence(t, allow_internet):
+        return found
     # Điều khiển máy và nhạc/video: âm lượng, chụp màn hình, khóa máy, tắt máy, bài tiếp theo...
     if found := find_system_command(t):
         return found
 
     # Danh bạ chat: "mở chat với Minh Thư", "lưu liên hệ Minh Thư" (trước tìm kiếm: "tìm chat với X trên Facebook" là mở chat)
     if found := find_contact_command(t):
+        return found
+
+    # Chọn video/kênh cụ thể: "lên YouTube tìm bomman rồi mở video mới nhất", "video nhiều view nhất của X",
+    # "mở video thứ 2 về nấu phở", "bomman đang live, mở xem", "vào kênh bomman", "mở video đầu tiên về mèo"
+    if found := find_youtube_pick(t):
         return found
 
     # "lên YouTube mở/xem/phát cs2 major": phát luôn video đầu tiên khớp từ khóa
@@ -1083,7 +1427,7 @@ LIST_SCHEDULE_RE = re.compile(
 # Việc làm được khi tới giờ mà không cần hỏi lại người dùng (tắt máy đã có hẹn giờ riêng của Windows).
 # Gửi tin hẹn giờ vẫn qua đủ bước kiểm tra + đếm ngược để hủy như gửi ngay (chat_send.py).
 SCHEDULABLE = {"open_target", "play_youtube", "search_site", "media", "volume", "screenshot", "lock_screen", "open_chat",
-               "compose_message"}
+               "compose_message", "sequence"}
 _ACT = (r"(?:mở|bật|tắt|tìm|phát|chơi|nghe|xem|vào|lên|chạy|khóa|chụp|tăng|giảm|dừng|qua|chuyển|nhắn|gửi|soạn|"
         r"play|open|search)")
 _WHEN = r"(?:vào|lúc|đến|tới|khoảng)"
@@ -1120,11 +1464,44 @@ def parse_when(text: str) -> datetime | None:
     return None
 
 
+# Nối nhiều việc: "mở Zalo rồi tăng âm lượng 50%", "chụp màn hình xong khóa máy". Chỉ tách khi MỌI vế đều là lệnh
+# làm được ngay; tin nhắn không bao giờ bị tách ("nhắn Lan là ăn xong rồi mở cửa" là nội dung tin).
+_SEQ_SPLIT = rf"\s*,?\s+(?:rồi sau đó|và sau đó|xong rồi|sau đó|tiếp theo|rồi|xong|và)\s+(?={_ACT}(?!\w))"
+_NO_SPLIT = {"compose_message", "open_chat", "schedule_action", "sequence"}
+
+
+def find_sequence(t: str, allow_internet: bool) -> tuple[str, dict] | None:
+    if re.search(r"(?<!\w)(?:nhắn|gửi|soạn|nói với|bảo)(?!\w)", t, re.IGNORECASE):
+        return None
+    parts = [p.strip(" ,.") for p in re.split(_SEQ_SPLIT, t, flags=re.IGNORECASE)]
+    if len(parts) < 2 or any(not p for p in parts):
+        return None
+    steps = []
+    for part in parts:
+        routed = _route(part, allow_internet)
+        if routed is None or routed[0] not in SCHEDULABLE or routed[0] in _NO_SPLIT:
+            return None
+        if routed[0] in {"play_youtube", "search_site"} and not _yt_subject(part):
+            return None  # "... rồi mở video mới nhất": vế sau chỉ là cách chọn, thuộc về vế trước
+        steps.append([routed[0], routed[1], part])
+    return "sequence", {"steps": steps}
+
+
 def describe_action(name: str, args: dict, fallback: str) -> str:
     if name == "search_site":
         return f"tìm {args['query']} trên {SITE_NAMES.get(args['site'], args['site'])}"
     if name == "play_youtube":
-        return f"phát {args['query']} trên YouTube"
+        q, pick = args.get("alt") or args["query"], args.get("pick", "first")
+        return {
+            "latest": f"mở video mới nhất của {q} trên YouTube",
+            "popular": f"mở video nhiều lượt xem nhất của {q} trên YouTube",
+            "nth": f"mở video thứ {args.get('n', 1)} khi tìm {q} trên YouTube",
+            "live": f"xem {q} live trên YouTube",
+            "channel": f"mở kênh {q} trên YouTube",
+        }.get(pick, f"phát {q} trên YouTube")
+    if name == "sequence":
+        return " rồi ".join(describe_action(step[0], step[1], step[2] if len(step) > 2 else step[0])
+                            for step in args["steps"])
     if name == "open_target":
         found = resolve_target(args["target"])
         return f"mở {found[1] if found else args['target']}"
@@ -1232,6 +1609,12 @@ class Toolbox:
             _fn("open_website", "Mở một trang web trong trình duyệt (tên trang như YouTube, hoặc địa chỉ URL).", {"site": s}, ["site"]),
             _fn("open_folder", "Mở thư mục như Downloads, Documents, Desktop, Pictures.", {"name": s}, ["name"]),
             _fn("save_note", "Ghi lại một ghi chú cho người dùng để tra cứu sau.", {"content": s}, ["content"]),
+            _fn("youtube", "Tìm hoặc mở video/kênh trên YouTube. query là tên kênh hoặc từ khóa (không kèm lời ra lệnh). "
+                           "pick: search = chỉ mở trang kết quả; first = phát video đầu tiên; nth = video thứ n; "
+                           "latest = video mới nhất của kênh; popular = nhiều lượt xem nhất; live = xem kênh đang live; "
+                           "channel = mở trang kênh.",
+                {"query": s, "pick": {"type": "string", "enum": ["search", "first", "nth", "latest", "popular", "live", "channel"]},
+                 "n": {"type": "integer", "description": "thứ tự video khi pick=nth"}}, ["query", "pick"]),
         ]
         if settings.allow_internet:
             self.schemas += [
@@ -1244,7 +1627,7 @@ class Toolbox:
     INTERNAL = {
         "open_target", "play_youtube", "search_site", "open_chat", "save_contact", "delete_contact", "list_contacts",
         "compose_message", "media", "volume", "screenshot", "lock_screen", "power", "cancel_power", "learn_word",
-        "schedule_action", "repeat_needs_time",
+        "schedule_action", "repeat_needs_time", "sequence",
     }
 
     # --- điều khiển máy & nhạc/video
@@ -1536,22 +1919,55 @@ class Toolbox:
         return ToolResult(f"Đã mở kết quả tìm '{query}' trên {name} ({url})", "🔎", f"Tìm trên {name}: {query}",
                           reply=f"Đây là kết quả tìm {query} trên {name}.")
 
-    def _t_play_youtube(self, query: str) -> ToolResult:
-        """Tìm trên YouTube và mở luôn video đầu tiên (tự phát); không lấy được thì mở trang kết quả tìm kiếm."""
-        search_url = "https://www.youtube.com/results?search_query=" + urllib.parse.quote(query)
-        url, title = search_url, query
-        if self.settings.allow_internet:
-            try:
-                html = _http_get(search_url, timeout=6).decode("utf-8", "ignore")
-                if m := re.search(r'"videoId":"([\w-]{11})"', html):
-                    url = f"https://www.youtube.com/watch?v={m.group(1)}"
-                    if t := re.search(r'"title":\{"runs":\[\{"text":"((?:[^"\\]|\\.)+)"', html):
-                        title = json.loads(f'"{t.group(1)}"')
-            except Exception:
-                pass
-        webbrowser.open(url)
-        return ToolResult(f"Đã mở trên YouTube: {title} ({url})", "▶️", f"Đang phát: {title}",
-                          reply=f"Đang mở {title} trên YouTube.")
+    def _t_play_youtube(self, query: str, pick: str = "first", n: int = 1, shorts: bool = False, alt: str = "") -> ToolResult:
+        """Mở đúng video/kênh trên YouTube theo cách chọn (xem youtube_pick). Không lấy được (mất mạng, tắt Internet)
+        thì mở trang kết quả tìm kiếm có bộ lọc tương ứng để người dùng tự chọn."""
+        pick = pick if pick in {"first", "nth", "latest", "popular", "live", "channel"} else "first"
+        n = int(n or 1)
+        found = youtube_pick(query, pick, n, shorts, alt) if self.settings.allow_internet else None
+        if found is None:
+            url = youtube_search_url(query, pick)
+            webbrowser.open(url)
+            what = {"latest": "xếp theo ngày đăng", "popular": "xếp theo lượt xem", "live": "đang live",
+                    "channel": "các kênh"}.get(pick, "")
+            label = f"kết quả {query}" + (f" {what}" if what else "")
+            return ToolResult(f"Đã mở {label} trên YouTube ({url})", "🔎", f"YouTube: {label}",
+                              reply=f"Mình chưa chọn được video, đây là {label} trên YouTube.")
+        webbrowser.open(found.url)
+        who = found.channel or query
+        if pick == "channel":
+            line, reply = f"Kênh {found.title}", f"Đang mở kênh {found.title}."
+        elif found.note == "không live":
+            line = f"{who} không live, mở video mới nhất: {found.title}"
+            reply = f"{who} hiện không live, mình mở video mới nhất: {found.title}."
+        elif pick == "live":
+            line, reply = f"{who} đang live: {found.title}", f"{who} đang live, mình mở nhé: {found.title}."
+        elif pick == "latest":
+            line, reply = f"Video mới nhất của {who}: {found.title}", f"Đang mở video mới nhất của {who}: {found.title}."
+        elif pick == "popular":
+            line, reply = f"Nhiều view nhất của {who}: {found.title}", f"Đang mở video nhiều lượt xem nhất: {found.title}."
+        elif pick == "nth":
+            line, reply = f"Video thứ {n}: {found.title}", f"Đang mở video thứ {n}: {found.title}."
+        else:
+            line, reply = f"Đang phát: {found.title}", f"Đang mở {found.title} trên YouTube."
+        return ToolResult(f"Đã mở trên YouTube: {line} ({found.url})", "▶️", line, reply=reply)
+
+    def _t_youtube(self, query: str, pick: str = "first", n: int = 1) -> ToolResult:
+        """Công cụ cho LLM khi câu nói lạ không khớp mẫu nào: pick=search chỉ mở trang kết quả tìm kiếm."""
+        if pick == "search":
+            return self._t_search_site("youtube", query)
+        return self._t_play_youtube(query, pick, n)
+
+    def _t_sequence(self, steps: list) -> ToolResult:
+        """Làm lần lượt nhiều việc: "mở Zalo rồi tăng âm lượng 50%". Mỗi bước là [tên công cụ, tham số]."""
+        results = []
+        for i, (name, args, *_) in enumerate(steps):  # phần tử thứ 3 (nếu có) là câu gốc, chỉ để mô tả
+            if i:
+                time.sleep(1.0)  # để app/trang vừa mở kịp hiện trước việc sau
+            results.append(self.run(name, args))
+        ok = all(r.ok for r in results)
+        return ToolResult("\n".join(r.content for r in results), results[0].icon if ok else "⚠️",
+                          " · ".join(r.summary for r in results), reply=" ".join(r.reply for r in results if r.reply), ok=ok)
 
     def run(self, name: str, args: dict) -> ToolResult:
         fn = getattr(self, f"_t_{name}", None)

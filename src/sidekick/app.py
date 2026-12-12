@@ -260,6 +260,17 @@ class Api:
         for p in paths or []:
             self._core.ingest_file(p)
 
+    def drop_files(self, paths: list[str]) -> None:
+        """Kéo-thả file vào cửa sổ: như bấm 📎 rồi chọn các file đó."""
+        if not paths:
+            self._ui.error("Không lấy được đường dẫn file vừa thả. Bạn bấm nút 📎 để chọn file nhé.")
+            return
+        if not self._core:
+            self._ui.error("Sidekick còn đang khởi động, đợi chút rồi thả file lại nhé.")
+            return
+        for p in paths:
+            self._core.ingest_file(p)
+
 
 def ensure_ollama(ui: WebUI) -> bool:
     def alive() -> bool:
@@ -291,8 +302,31 @@ def ensure_ollama(ui: WebUI) -> bool:
     return False
 
 
+def _enable_file_drop(ui: WebUI, api: Api) -> None:
+    """Nhận file kéo-thả vào cửa sổ. pywebview chỉ cho biết đường dẫn thật (pywebviewFullPath) khi bắt sự kiện
+    drop ở phía Python; chặn hành vi mặc định để trình duyệt không mở file ra thay cho trang chat."""
+    from webview.dom import DOMEventHandler
+
+    def on_drag(_event):
+        pass
+
+    def on_drop(event):
+        files = (event.get("dataTransfer") or {}).get("files") or []
+        api.drop_files([f["pywebviewFullPath"] for f in files if f.get("pywebviewFullPath")])
+
+    events = ui.window.dom.document.events
+    events.dragenter += DOMEventHandler(on_drag, True, True)
+    events.dragover += DOMEventHandler(on_drag, True, True, debounce=500)
+    events.drop += DOMEventHandler(on_drop, True, True)
+
+
 def _background(ui: WebUI, api: Api, settings) -> None:
     try:
+        ui.page_ready.wait(15)
+        try:
+            _enable_file_drop(ui, api)
+        except Exception as e:  # không có kéo-thả thì vẫn dùng được nút 📎
+            print(f"[app] không bật được kéo-thả file: {e}")
         if os.name == "nt":
             windows = _find_windows()
             ui.hwnds = windows

@@ -54,13 +54,15 @@ Model chạy với **temperature 0.4**. Temperature quyết định LLM "liều"
 
 Qwen đôi khi bị *language drift*, đang viết tiếng Việt thì trượt sang chữ Hán. Sidekick phát hiện chuyện này ngay trong lúc stream, cắt phần lỗi và cho model viết tiếp bằng tiếng Việt từ đúng chỗ đang dở, nên người dùng gần như không nhận ra.
 
-**Nhớ: RAG.** Khi bạn bấm 📎 gửi một file PDF, Word hay text, Sidekick chia nó thành các chunk khoảng 800 ký tự, chuyển mỗi chunk thành embedding bằng **bge-m3** (một embedding model multilingual chạy trên CPU) rồi lưu vào **LanceDB**. Từ lúc đó, mọi câu hỏi tự do đều được tra trong file vừa gửi trước, nên bạn cứ hỏi thẳng *"ai là trưởng dự án?"* mà không cần nói "trong tài liệu". Khi muốn chuyển sang chuyện khác, nói *"làm mới"*. Về sau, chỉ cần nhắc tới tài liệu (*"theo file thì…"*, *"CV của mình ghi gì"*) là Sidekick lại tra trong kho.
+**Nhớ: RAG.** Khi bạn kéo-thả một file PDF, Word hay text vào cửa sổ (hoặc bấm 📎 để chọn), Sidekick chia nó thành các chunk khoảng 800 ký tự, chuyển mỗi chunk thành embedding bằng **bge-m3** (một embedding model multilingual chạy trên CPU) rồi lưu vào **LanceDB**. Từ lúc đó, câu hỏi tự do được ưu tiên tra trong file vừa gửi, nên bạn cứ hỏi thẳng *"ai là trưởng dự án?"* mà không cần nói "trong tài liệu". Hỏi sang tài liệu cũ hơn thì vẫn tìm ra.
+
+Tìm kiếm là **hybrid search**: vector search lấy 8 chunk gần nghĩa nhất, sau đó chấm thêm bằng keyword (bỏ dấu, bỏ từ để hỏi) để bắt được tên riêng, con số và chữ viết tắt mà embedding hay bỏ lỡ. Câu hỏi không liên quan (như *"Python là gì"*, *"mấy giờ rồi"*) sẽ không bị kéo tài liệu vào. Hỏi chung chung kiểu *"tài liệu này nói gì"* thì Sidekick lấy các đoạn rải từ đầu tới cuối file, không chỉ đoạn mở đầu. Nói *"làm mới"* để thôi ưu tiên file vừa gửi.
 
 Có một bài học thú vị ở phần này. Lúc đầu Sidekick lọc tài liệu bằng một ngưỡng khoảng cách cố định, và kết quả là gần như không bao giờ tìm thấy gì. Đo thực tế mới thấy khoảng cách tuyệt đối của embedding không phân biệt được đoạn liên quan với đoạn lạc đề: đoạn đúng có khi xa tới 0.65, trong khi một câu chẳng liên quan như "kể chuyện cười" lại chỉ 0.57. Thứ hạng thì ngược lại, rất đáng tin: đoạn đúng gần như luôn đứng đầu. Vì vậy Sidekick dựa vào *ngữ cảnh* (bạn vừa gửi file, hoặc đang nhắc tới tài liệu) để quyết định có tra tài liệu hay không, rồi lấy hai đoạn đứng đầu. Câu trả lời từ tài liệu dùng temperature thấp (0.1) để model bám sát văn bản thay vì tự thêm chi tiết. Context window cũng được nâng lên 4096 token, vì riêng system prompt và các tool đã chiếm khoảng 1400 token, thêm tài liệu vào là tràn. Trên bộ câu hỏi thử, Sidekick trả lời đúng 17/17 câu.
 
 **Nói: Text-to-Speech.** **Piper** là engine TTS nhẹ, chạy nhanh trên CPU và có sẵn voice tiếng Việt (`vi_VN-vais1000-medium`). Voice tiếng Việt đọc từ tiếng Anh khá ngọng, nên trước khi đọc, Sidekick đổi các từ như "deadline" sang cách đọc kiểu Việt theo lexicon trong `data/pronunciation.tsv`. Các acronym viết hoa như "AI" thì được đánh vần. Việc tổng hợp giọng và việc phát chạy trên hai thread nối nhau: trong lúc câu này đang phát, câu sau đã được tổng hợp sẵn, nên các câu nối liền mạch, không có khoảng lặng chờ.
 
-**Nhìn: gesture recognition.** **MediaPipe Hand Landmarker** trả về 21 điểm khớp của bàn tay. Từ đó Sidekick tính ngón nào đang duỗi để nhận ra bốn cử chỉ: 🖐️ tạm dừng, 👍 tiếp tục, ✊ dừng hẳn, 🤙 tắt app. Để tránh nhận nhầm khi bạn đang gõ phím, cử chỉ chỉ được tính khi tay giơ ngang mặt và giữ yên gần một giây. Vì cần giữ lâu như vậy, Sidekick chỉ đưa khoảng 15 khung hình mỗi giây vào MediaPipe thay vì cả 30, tiết kiệm một nửa CPU mà không chậm đi chút nào. Camera mặc định tắt cho nhẹ máy.
+**Nhìn: gesture recognition.** **MediaPipe Hand Landmarker** trả về 21 điểm khớp của bàn tay. Từ đó Sidekick tính ngón nào đang duỗi để nhận ra cử chỉ: 🤏 chụm ngón cái với ngón trỏ rồi kéo ra xa hay chụm lại để chỉnh âm lượng, 🖐️ xòe cả bàn tay giữ 2 giây để tắt app. Âm lượng đổi theo *khoảng cách hai đầu ngón chia cho cỡ lòng bàn tay*, nên đứng gần hay xa camera đều như nhau, và giữ yên tay thì âm lượng không đổi. Để tránh nhận nhầm khi bạn đang gõ phím, cử chỉ chỉ được tính khi tay giơ ngang mặt. Vì không cần bắt từng chuyển động nhỏ, Sidekick chỉ đưa khoảng 15 khung hình mỗi giây vào MediaPipe thay vì cả 30, tiết kiệm một nửa CPU mà không chậm đi chút nào. Camera mặc định tắt cho nhẹ máy.
 
 **Giao diện và điều khiển.** Cửa sổ chat được dựng bằng **pywebview** (WebView2) với HTML/CSS/JS, có một robot SVG đổi nét mặt theo trạng thái nghe, nghĩ hay nói. Một **low-level keyboard hook** của Windows cho phép giữ Ctrl phải để nói từ bất kỳ app nào mà không cần click vào cửa sổ. Các thao tác với máy như phím media, volume, chụp màn hình và khóa máy đều gọi thẳng Win32 API.
 
@@ -147,7 +149,7 @@ uv run sidekick-app
 
 Micro chỉ thu âm lúc đó, không nghe lén tiếng nhạc/video xung quanh (đổi `voice_mode = "always"` nếu muốn luôn nghe).
 
-Sidekick là một **chú robot** 🤖 trong cửa sổ chat nhỏ gọn, đổi nét mặt theo trạng thái: chớp mắt khi chờ, đèn ăng-ten đỏ khi nghe, mắt đảo qua lại khi suy nghĩ, miệng mấp máy khi nói. Cửa sổ lần đầu mở ở **góc phải dưới màn hình và luôn nổi trên các cửa sổ khác**; kéo đi chỗ khác thì lần sau mở lại đúng chỗ đó (vị trí lưu ở `data/window.json`, xóa file để về lại góc). (tắt bằng `always_on_top = false` / `window_bottom_right = false`, đổi cỡ bằng `window_width` / `window_height` trong `config.toml`). Cửa sổ chat có bong bóng hội thoại, trạng thái *đang nghe / đang suy nghĩ / đang nói*, nút bật/tắt micro và camera, khung xem camera nhỏ, các nút thay cho cử chỉ (⏸ Tạm dừng, ▶ Tiếp tục, ⏹ Dừng hẳn). Tự bật Ollama nếu chưa chạy. Log ghi ở `data/sidekick.log`.
+Sidekick là một **chú robot** 🤖 trong cửa sổ chat nhỏ gọn, đổi nét mặt theo trạng thái: chớp mắt khi chờ, đèn ăng-ten đỏ khi nghe, mắt đảo qua lại khi suy nghĩ, miệng mấp máy khi nói. Cửa sổ lần đầu mở ở **góc phải dưới màn hình và luôn nổi trên các cửa sổ khác**; kéo đi chỗ khác thì lần sau mở lại đúng chỗ đó (vị trí lưu ở `data/window.json`, xóa file để về lại góc). (tắt bằng `always_on_top = false` / `window_bottom_right = false`, đổi cỡ bằng `window_width` / `window_height` trong `config.toml`). Cửa sổ chat có bong bóng hội thoại, trạng thái *đang nghe / đang suy nghĩ / đang nói*, nút bật/tắt micro và camera, khung xem camera nhỏ, các nút ⏸ Tạm dừng, ▶ Tiếp tục, ⏹ Dừng hẳn hiện ra khi Sidekick đang nói. Tự bật Ollama nếu chưa chạy. Log ghi ở `data/sidekick.log`.
 
 Trên Windows, chạy một lần để có icon **Sidekick** trên Desktop và Start Menu (ghim được lên taskbar):
 
@@ -172,14 +174,13 @@ Nói **"thoát"** để dừng, **"làm mới"** để xóa lịch sử và đ�
 
 ### Cử chỉ ngón tay
 
-Giơ tay **lên ngang mặt, gần camera** và **giữ khoảng 1 giây** (tay đang gõ phím hay để dưới bàn sẽ được bỏ qua):
+Giơ tay **lên ngang mặt, gần camera** (tay đang gõ phím hay để dưới bàn sẽ được bỏ qua). Khung camera nhỏ hiện tên cử chỉ đang nhận và thanh tiến độ:
 
 | Cử chỉ | Tác dụng |
 |---|---|
-| 🖐️ Xòe cả bàn tay | Tạm dừng (ngừng nói ngay giữa câu) |
-| 👍 Ngón cái chỉ lên | Tiếp tục nói từ chỗ vừa dừng |
-| ✊ Nắm tay | Dừng hẳn |
-| 🤙 Ngón cái + ngón út, giữ 2 giây | Tắt app |
+| 🤏 Chụm ngón cái + ngón trỏ (3 ngón kia gập), rồi kéo hai ngón ra xa | Tăng âm lượng, mỗi nấc 4% (đổi bằng `gesture_volume_step`) |
+| 🤏 Như trên nhưng chụm hai ngón lại gần | Giảm âm lượng |
+| 🖐️ Xòe cả bàn tay, giữ 2 giây | Tắt app |
 
 Camera mặc định tắt cho nhẹ máy; bấm nút 📹 hoặc **phím C** (khi cửa sổ Sidekick đang được chọn và không gõ trong ô chat) để bật, bấm lần nữa để tắt. Nếu nhận sai, chạy `uv run sidekick-gestures` để xem trực tiếp và chỉnh ngưỡng trong `src/sidekick/gestures.py`.
 
@@ -194,6 +195,8 @@ Cứ nói tự nhiên hoặc nhắn tin:
 | "Mở VS Code", "mở Zalo", "mở máy tính" | 🚀 Mở ứng dụng có trong Start Menu |
 | "Mở YouTube", "mở github.com" | 🌐 Mở trang web |
 | "Mở thư mục Downloads" | 📂 Mở thư mục |
+| "Lên YouTube tìm bomman rồi mở video mới nhất", "bomman có video mới không", "video nhiều view nhất của Sơn Tùng", "mở video thứ 3 về nấu phở", "bomman đang live, mở xem", "vào kênh bomman" | ▶️ Chọn đúng video trên YouTube: mới nhất (của kênh trùng tên), nhiều lượt xem nhất, thứ N, đang live (không live thì mở video mới nhất), trang kênh. Sidekick tách tên kênh hoặc từ khóa ra khỏi câu, nói kiểu nào cũng được |
+| "Mở Zalo rồi tăng âm lượng 50%", "chụp màn hình xong khóa máy" | ⛓️ Làm lần lượt nhiều việc trong một câu. Riêng nội dung tin nhắn thì không bị tách thành nhiều lệnh |
 | "Tìm giúp mình giá vàng hôm nay", "tin tức công nghệ mới nhất" | 🔎 Tìm trên web (DuckDuckGo) và tóm tắt, kèm nguồn |
 | "Thời tiết Hà Nội thế nào?" | 🌤️ Thời tiết hiện tại và trong ngày (wttr.in) |
 | "Nhắn Minh Thư là tối nay 8 giờ họp", 'nhắn tin cho Minh Thư trên messenger "ngủ ngon"' | ✉️ Mở chat, dán, kiểm tra rồi tự gửi sau 3 giây. Nói "hủy" hoặc bấm dừng để không gửi |
@@ -208,7 +211,7 @@ Cứ nói tự nhiên hoặc nhắn tin:
 | "Nhắn Lan trên Zalo là tối nay đi ăn", "mở Telegram tìm tin nhắn với Nam", "chat với Nam trên Discord" | 📱 Nhắn qua app bất kỳ (Zalo, Telegram, Discord, Teams, WhatsApp... hoặc app chat nào đã cài): mở app, tìm tên người trong ô tìm kiếm của app, kiểm tra tên trên đầu khung chat rồi mới dán và gửi. Tên chỉ khớp một phần hoặc có nhiều người trùng tên thì không tự gửi |
 | Copy link cuộc trò chuyện rồi nói "lưu liên hệ Minh Thư" | 📇 Lưu vào danh bạ `data/contacts.tsv` (một lần cho mỗi người) |
 | "Ghi chú giúp mình: mật khẩu wifi phòng họp là ..." | 📝 Lưu vào `data/notes.md`, sau này hỏi lại được |
-| Bấm 📎 chọn file PDF / Word / TXT | 📚 Đọc tài liệu vào kho kiến thức để hỏi đáp về nội dung |
+| Kéo-thả file PDF / Word / TXT / MD vào cửa sổ (hoặc bấm 📎) | 📚 Đọc tài liệu vào kho kiến thức để hỏi đáp về nội dung |
 
 Tìm web và thời tiết là hai việc duy nhất gửi dữ liệu (câu tìm kiếm, tên địa điểm) ra Internet; tắt bằng `allow_internet = false` trong `config.toml`. Sidekick chỉ mở shortcut/ứng dụng có sẵn và URL http(s), không chạy lệnh tùy ý hay xóa/sửa file.
 
@@ -223,8 +226,8 @@ Tìm web và thời tiết là hai việc duy nhất gửi dữ liệu (câu tì
 
 - [x] Vòng lặp giọng nói: nghe → hiểu → trả lời → đọc
 - [x] Hỏi đáp trên ghi chú và tài liệu của bạn (RAG)
-- [x] Cử chỉ tay: 🖐️ tạm dừng · 👍 tiếp tục · ✊ dừng hẳn · 🤙 tắt app
-- [x] Ngắt lời bằng cử chỉ khi đang nói
+- [x] Cử chỉ tay: 🤏 kéo ra / chụm lại để chỉnh âm lượng · 🖐️ xòe tay giữ 2 giây để tắt app
+- [x] Ngắt lời bằng nút ⏸ ▶ ⏹ khi đang nói
 - [x] Trợ lý cá nhân: nhắc việc, mở app/web, tìm web, thời tiết, ghi chú, hỏi đáp tài liệu
 - [x] Lên lịch để Sidekick tự làm việc (mở app/web, phát video...) + bảng Lịch hẹn
 - [x] Dùng từ bất kỳ app nào: giữ Ctrl phải để nói, cửa sổ luôn nổi
